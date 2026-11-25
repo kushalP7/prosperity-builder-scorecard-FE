@@ -283,11 +283,19 @@ export function ReportShowcaseSection() {
                     <img
                       src="/reports/rose_community_hero.jpg"
                       alt="Sanford Historic Downtown"
+                      width={800}
+                      height={1071}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover rounded-lg"
                     />
                     <img
                       src="/reports/rose_report_team.jpg"
                       alt="Kathleen Rose Community Presentation"
+                      width={800}
+                      height={800}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover rounded-lg"
                     />
                   </div>
@@ -307,7 +315,7 @@ export function ReportShowcaseSection() {
 
               <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <img src="/branding/logo.png" alt="Rose Associates" className="h-6 w-auto object-contain" />
+                  <img src="/branding/logo.png" alt="Rose Associates" width={300} height={100} loading="lazy" decoding="async" className="h-6 w-auto object-contain" />
                 </div>
                 <span className="text-[8.5px] font-mono text-slate-400">Page 1 • Official Cover</span>
               </div>

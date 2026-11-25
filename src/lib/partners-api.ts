@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { landingFetch } from '@/lib/landing-fetch';
 
 export interface LandingPartnerItem {
   id: string;
@@ -128,7 +129,7 @@ export const partnersApi = {
       if (options.search && options.search.trim()) params.append('search', options.search.trim());
 
       const url = `${API_BASE}/landing-cms/partners?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal: options.signal });
+      const res = await landingFetch(url, { signal: options.signal });
       if (!res.ok) return [];
       const json = await res.json();
 
@@ -152,7 +153,7 @@ export const partnersApi = {
       if (options.limit) params.append('limit', String(options.limit));
 
       const url = `${API_BASE}/landing-cms/partners?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal: options.signal });
+      const res = await landingFetch(url, { signal: options.signal });
       if (!res.ok) {
         return { data: [], total: 0, page: options.page || 1, limit: options.limit || 12, totalPages: 1 };
       }
@@ -169,7 +170,7 @@ export const partnersApi = {
 
   async getPartnerById(id: string): Promise<LandingPartnerItem> {
     const url = `${API_BASE}/landing-cms/partners/${id}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await landingFetch(url);
     const json = await handleResponse<any>(res);
     return json && json.data ? json.data : json;
   },

@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { landingFetch } from '@/lib/landing-fetch';
 
 export interface LandingMediaItem {
   id: string;
@@ -183,7 +184,7 @@ export const mediaApi = {
       if (filter?.search) params.append('search', filter.search);
 
       const url = `${API_BASE}/landing-cms/media?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal });
+      const res = await landingFetch(url, { signal });
       if (!res.ok) return [];
       const json = await res.json();
       if (Array.isArray(json)) return json;
@@ -212,7 +213,7 @@ export const mediaApi = {
       if (options.limit) params.append('limit', String(options.limit));
 
       const url = `${API_BASE}/landing-cms/media?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal: options.signal });
+      const res = await landingFetch(url, { signal: options.signal });
       if (!res.ok) {
         return { data: [], total: 0, page: options.page || 1, limit: options.limit || 12, totalPages: 1 };
       }
@@ -265,7 +266,7 @@ export const mediaApi = {
   // Get single media item by ID
   async getMediaById(id: string): Promise<LandingMediaItem> {
     const url = `${API_BASE}/landing-cms/media/${id}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await landingFetch(url);
     const json = await handleResponse<any>(res);
     return (json && json.data) ? json.data : json;
   },

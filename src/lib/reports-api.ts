@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { landingFetch } from '@/lib/landing-fetch';
 
 export type ImageTextLayout = 'wrap' | 'columns' | 'stacked';
 
@@ -130,7 +131,7 @@ export const reportsApi = {
       if (type && type !== 'all') params.append('type', type);
 
       const url = `${API_BASE}/landing-cms/reports?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal });
+      const res = await landingFetch(url, { signal });
       if (!res.ok) return [];
       const json = await res.json();
       if (Array.isArray(json)) return json;
@@ -176,7 +177,7 @@ export const reportsApi = {
       if (options.type && options.type !== 'all') params.append('type', options.type);
 
       const url = `${API_BASE}/landing-cms/reports?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal: options.signal });
+      const res = await landingFetch(url, { signal: options.signal });
       if (!res.ok) {
         return { data: [], total: 0, page: options.page || 1, limit: options.limit || 12, totalPages: 1 };
       }
@@ -228,7 +229,7 @@ export const reportsApi = {
   // Get single report by slug (unwraps .data if present)
   async getReportBySlug(slug: string): Promise<LandingReportItem> {
     const url = `${API_BASE}/landing-cms/reports/slug/${encodeURIComponent(slug)}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await landingFetch(url);
     const json = await handleResponse<any>(res);
     return (json && json.data) ? json.data : json;
   },
@@ -236,7 +237,7 @@ export const reportsApi = {
   // Get single report by ID (unwraps .data if present)
   async getReportById(id: string): Promise<LandingReportItem> {
     const url = `${API_BASE}/landing-cms/reports/${id}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await landingFetch(url);
     const json = await handleResponse<any>(res);
     return (json && json.data) ? json.data : json;
   },

@@ -2,58 +2,58 @@ import React from "react"
 import { Routes, Route, Navigate, useLocation } from "react-router-dom"
 import { AppShell } from "@/components/layout/AppShell"
 import { ToastContainer } from "@/components/ui/toast"
-import { GlobalRoseLoader } from "@/components/ui/loader"
+import { GlobalRoseLoader, RoseLoader } from "@/components/ui/loader"
 
 // Feature Under Development Placeholder
 import { FeatureUnderDevelopmentPage } from "@/pages/common/FeatureUnderDevelopmentPage"
 
-// Public Landing Pages
+// Public Landing Pages (LandingPage stays eager; every other page is code-split)
 import LandingPage from "@/pages/landing/LandingPage"
-import AboutPage from "@/pages/landing/AboutPage"
-import CategoriesPage from "@/pages/landing/CategoriesPage"
-import ExecutiveAnalyticsPage from "@/pages/landing/ExecutiveAnalyticsPage"
-import FrameworkPage from "@/pages/landing/FrameworkPage"
-import GlossaryPage from "@/pages/landing/GlossaryPage"
-import PricingPage from "@/pages/landing/PricingPage"
-import ContactPage from "@/pages/landing/ContactPage"
-import ProcessPage from "@/pages/landing/ProcessPage"
-import ProjectPortfolioPage from "@/pages/landing/ProjectPortfolioPage"
-import ProsperityBuilderScorecardPage from "@/pages/landing/ProsperityBuilderScorecardPage"
-import ReportsPage from "@/pages/landing/ReportsPage"
-import ReportDetailPage from "@/pages/landing/ReportDetailPage"
-import VideosPage from "@/pages/landing/VideosPage"
-import AllVideosPage from "@/pages/landing/AllVideosPage"
+const AboutPage = React.lazy(() => import("@/pages/landing/AboutPage"))
+const CategoriesPage = React.lazy(() => import("@/pages/landing/CategoriesPage"))
+const ExecutiveAnalyticsPage = React.lazy(() => import("@/pages/landing/ExecutiveAnalyticsPage"))
+const FrameworkPage = React.lazy(() => import("@/pages/landing/FrameworkPage"))
+const GlossaryPage = React.lazy(() => import("@/pages/landing/GlossaryPage"))
+const PricingPage = React.lazy(() => import("@/pages/landing/PricingPage"))
+const ContactPage = React.lazy(() => import("@/pages/landing/ContactPage"))
+const ProcessPage = React.lazy(() => import("@/pages/landing/ProcessPage"))
+const ProjectPortfolioPage = React.lazy(() => import("@/pages/landing/ProjectPortfolioPage"))
+const ProsperityBuilderScorecardPage = React.lazy(() => import("@/pages/landing/ProsperityBuilderScorecardPage"))
+const ReportsPage = React.lazy(() => import("@/pages/landing/ReportsPage"))
+const ReportDetailPage = React.lazy(() => import("@/pages/landing/ReportDetailPage"))
+const VideosPage = React.lazy(() => import("@/pages/landing/VideosPage"))
+const AllVideosPage = React.lazy(() => import("@/pages/landing/AllVideosPage"))
 
 // Auth Pages
-import LoginPage from "@/pages/auth/LoginPage"
-import SetPasswordPage from "@/pages/auth/SetPasswordPage"
-import InquiriesPage from "@/pages/inquiries/InquiriesPage"
+const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"))
+const SetPasswordPage = React.lazy(() => import("@/pages/auth/SetPasswordPage"))
+const InquiriesPage = React.lazy(() => import("@/pages/inquiries/InquiriesPage"))
 
 // CMS Pages (Active Deliverable)
-import LandingCMSPage from "@/pages/cms/LandingCMSPage"
-import MediaCreatePage from "@/pages/cms/MediaCreatePage"
-import MediaEditPage from "@/pages/cms/MediaEditPage"
-import ReportCreatePage from "@/pages/cms/ReportCreatePage"
-import ReportEditPage from "@/pages/cms/ReportEditPage"
+const LandingCMSPage = React.lazy(() => import("@/pages/cms/LandingCMSPage"))
+const MediaCreatePage = React.lazy(() => import("@/pages/cms/MediaCreatePage"))
+const MediaEditPage = React.lazy(() => import("@/pages/cms/MediaEditPage"))
+const ReportCreatePage = React.lazy(() => import("@/pages/cms/ReportCreatePage"))
+const ReportEditPage = React.lazy(() => import("@/pages/cms/ReportEditPage"))
 
 // Module Pages (Under Development - uncomment to re-enable in future releases)
-import OverallAnalyticsPage from "@/pages/dashboard/OverallAnalyticsPage"
-import AnalyticsPage from "@/pages/dashboard/AnalyticsPage"
-import AnalyticsMakerPage from "@/pages/dashboard/AnalyticsMakerPage"
-import ProjectsPage from "@/pages/projects/ProjectsPage"
-import ProjectLayout from "@/pages/projects/ProjectLayout"
-import ProjectDataPage from "@/pages/projects/ProjectDataPage"
-import ProjectAnalyticsPage from "@/pages/projects/ProjectAnalyticsPage"
-import ProjectIntakePage from "@/pages/projects/ProjectIntakePage"
-import ProjectCalibrationPage from "@/pages/projects/ProjectCalibrationPage"
-import SectionMakerPage from "@/pages/section-maker/SectionMakerPage"
-import SectionMakerCategoryPage from "@/pages/section-maker/SectionMakerCategoryPage"
-import OrdersPage from "@/pages/orders/OrdersPage"
-import PaymentsPage from "@/pages/payments/PaymentsPage"
-import CheckoutPage from "@/pages/checkout/CheckoutPage"
-import CustomerProfilePage from "@/pages/profile/CustomerProfilePage"
-import UsersPage from "@/pages/users/UsersPage"
-import SettingsPage from "@/pages/settings/SettingsPage"
+const OverallAnalyticsPage = React.lazy(() => import("@/pages/dashboard/OverallAnalyticsPage"))
+const AnalyticsPage = React.lazy(() => import("@/pages/dashboard/AnalyticsPage"))
+const AnalyticsMakerPage = React.lazy(() => import("@/pages/dashboard/AnalyticsMakerPage"))
+const ProjectsPage = React.lazy(() => import("@/pages/projects/ProjectsPage"))
+const ProjectLayout = React.lazy(() => import("@/pages/projects/ProjectLayout"))
+const ProjectDataPage = React.lazy(() => import("@/pages/projects/ProjectDataPage"))
+const ProjectAnalyticsPage = React.lazy(() => import("@/pages/projects/ProjectAnalyticsPage"))
+const ProjectIntakePage = React.lazy(() => import("@/pages/projects/ProjectIntakePage"))
+const ProjectCalibrationPage = React.lazy(() => import("@/pages/projects/ProjectCalibrationPage"))
+const SectionMakerPage = React.lazy(() => import("@/pages/section-maker/SectionMakerPage"))
+const SectionMakerCategoryPage = React.lazy(() => import("@/pages/section-maker/SectionMakerCategoryPage"))
+const OrdersPage = React.lazy(() => import("@/pages/orders/OrdersPage"))
+const PaymentsPage = React.lazy(() => import("@/pages/payments/PaymentsPage"))
+const CheckoutPage = React.lazy(() => import("@/pages/checkout/CheckoutPage"))
+const CustomerProfilePage = React.lazy(() => import("@/pages/profile/CustomerProfilePage"))
+const UsersPage = React.lazy(() => import("@/pages/users/UsersPage"))
+const SettingsPage = React.lazy(() => import("@/pages/settings/SettingsPage"))
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation()
@@ -77,6 +77,7 @@ export function App() {
       <GlobalRoseLoader />
       <ScrollToTop />
       <AppShell>
+        <React.Suspense fallback={<RoseLoader fullScreen />}>
         <Routes>
           {/* Public Landing Pages */}
           <Route path="/" element={<LandingPage />} />
@@ -201,6 +202,7 @@ export function App() {
           {/* Fallback to Home */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </React.Suspense>
       </AppShell>
       <ToastContainer />
     </>

@@ -77,6 +77,10 @@ export function LandingFooter() {
               <img
                 src="/branding/logo.png"
                 alt="Rose Associates"
+                width={300}
+                height={100}
+                loading="lazy"
+                decoding="async"
                 className="h-10 w-auto object-contain brightness-0 invert"
               />
             </Link>

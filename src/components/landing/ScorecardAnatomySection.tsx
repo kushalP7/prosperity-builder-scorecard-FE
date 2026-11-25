@@ -89,6 +89,10 @@ export function ScorecardAnatomySection() {
               <img
                 src="/team/kathleen_rose.png"
                 alt="Kathleen Rose"
+                width={300}
+                height={300}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover object-center"
                 onError={(e) => {
                   e.currentTarget.src = "/branding/logo.png";

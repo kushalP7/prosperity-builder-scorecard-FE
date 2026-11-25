@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { landingFetch } from '@/lib/landing-fetch';
 
 export interface LandingProjectItem {
   id: string;
@@ -284,7 +285,7 @@ export const projectsApi = {
       if (filters?.search) params.append('search', filters.search);
 
       const url = `${API_BASE}/landing-cms/projects?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal });
+      const res = await landingFetch(url, { signal });
       if (!res.ok) return [];
       const json = await res.json();
       if (Array.isArray(json)) return json;
@@ -311,7 +312,7 @@ export const projectsApi = {
       if (options.limit) params.append('limit', String(options.limit));
 
       const url = `${API_BASE}/landing-cms/projects?${params.toString()}`;
-      const res = await fetch(url, { cache: 'no-store', signal: options.signal });
+      const res = await landingFetch(url, { signal: options.signal });
       if (!res.ok) {
         return { data: [], total: 0, page: options.page || 1, limit: options.limit || 12, totalPages: 1 };
       }
@@ -364,7 +365,7 @@ export const projectsApi = {
   // Get project by ID
   async getProjectById(id: string): Promise<LandingProjectItem> {
     const url = `${API_BASE}/landing-cms/projects/${id}`;
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await landingFetch(url);
     const json = await handleResponse<any>(res);
     return json && json.data ? json.data : json;
   },

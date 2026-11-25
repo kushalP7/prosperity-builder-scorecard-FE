@@ -173,6 +173,9 @@ export function LandingHeader() {
           <img
             src="/branding/logo.png"
             alt="Rose Associates"
+            width={300}
+            height={100}
+            fetchPriority="high"
             draggable={false}
             className="h-9 sm:h-10 w-auto object-contain select-none pointer-events-none"
           />

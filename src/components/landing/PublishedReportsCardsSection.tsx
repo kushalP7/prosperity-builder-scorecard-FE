@@ -134,6 +134,8 @@ export function PublishedReportsCardsSection({ embedded = false }: PublishedRepo
               <img
                 src={coverSrc}
                 alt={report.title}
+                loading="lazy"
+                decoding="async"
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                 onError={(e) => {
                   e.currentTarget.src = "/reports/rose_community_hero.jpg";

@@ -64,6 +64,7 @@ export function PartnersSection() {
                 <img
                   src={partner.logoUrl}
                   alt={partner.name}
+                  decoding="async"
                   draggable={false}
                   className="h-10 sm:h-12 md:h-14 w-auto max-w-[130px] sm:max-w-[170px] object-contain drop-shadow-2xs select-none pointer-events-none"
                 />

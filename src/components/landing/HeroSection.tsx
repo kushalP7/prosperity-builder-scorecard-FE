@@ -1,9 +1,28 @@
 "use client"
 
+import * as React from "react"
 import { ShieldCheckIcon, MapPinIcon } from "@phosphor-icons/react"
 import { CommunityWedgeWheel } from "./CommunityWedgeWheel"
 
+const DESKTOP_QUERY = "(min-width: 1024px)" // Tailwind `lg`
+
+/** Tracks the `lg` breakpoint so only one wheel instance is mounted (and its images fetched). */
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = React.useState(
+    () => typeof window !== "undefined" && window.matchMedia(DESKTOP_QUERY).matches
+  )
+  React.useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_QUERY)
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
+    setIsDesktop(mq.matches)
+    mq.addEventListener("change", onChange)
+    return () => mq.removeEventListener("change", onChange)
+  }, [])
+  return isDesktop
+}
+
 export function HeroSection() {
+  const isDesktop = useIsDesktop()
   return (
     <section
       data-reveal-owned="manual"
@@ -15,14 +34,16 @@ export function HeroSection() {
       <div className="absolute inset-0 bg-[radial-gradient(#ffffff08_1px,transparent_1px)] [background-size:24px_24px] pointer-events-none opacity-40" />
 
       {/* Desktop Floating/Anchored Wedge Wheel graphic positioned to right edge */}
-      <div
-        className="hidden lg:flex absolute top-1/2 -translate-y-1/2 right-0 xl:right-4 2xl:right-12 w-[42vw] xl:w-[45vw] max-w-[500px] xl:max-w-[620px] 2xl:max-w-[700px] pointer-events-none z-10 select-none items-center justify-end pr-2 lg:pr-4 py-2 hero-reveal-item"
-        style={{ ["--hero-delay" as string]: "220ms" }}
-      >
-        <div className="w-full pointer-events-auto">
-          <CommunityWedgeWheel />
+      {isDesktop && (
+        <div
+          className="flex absolute top-1/2 -translate-y-1/2 right-0 xl:right-4 2xl:right-12 w-[42vw] xl:w-[45vw] max-w-[500px] xl:max-w-[620px] 2xl:max-w-[700px] pointer-events-none z-10 select-none items-center justify-end pr-2 lg:pr-4 py-2 hero-reveal-item"
+          style={{ ["--hero-delay" as string]: "220ms" }}
+        >
+          <div className="w-full pointer-events-auto">
+            <CommunityWedgeWheel />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Content Container - Perfect alignment with LandingHeader (max-w-7xl px-4 sm:px-6 lg:px-8) */}
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 lg:py-12 xl:py-16 relative z-20">
@@ -85,14 +106,16 @@ export function HeroSection() {
           </div>
 
           {/* Mobile Wedge Wheel Graphic (Centered on mobile/tablet) */}
-          <div
-            className="lg:hidden flex justify-center pt-4 hero-reveal-item"
-            style={{ ["--hero-delay" as string]: "280ms" }}
-          >
-            <div className="w-full max-w-[340px] sm:max-w-[420px]">
-              <CommunityWedgeWheel />
+          {!isDesktop && (
+            <div
+              className="flex justify-center pt-4 hero-reveal-item"
+              style={{ ["--hero-delay" as string]: "280ms" }}
+            >
+              <div className="w-full max-w-[340px] sm:max-w-[420px]">
+                <CommunityWedgeWheel />
+              </div>
             </div>
-          </div>
+          )}
 
         </div>
       </div>
