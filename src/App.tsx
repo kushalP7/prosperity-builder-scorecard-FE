@@ -71,11 +71,21 @@ function ScrollToTop() {
   return null
 }
 
+function TrailingSlashRedirect({ children }: { children: React.ReactNode }) {
+  const { pathname, search, hash } = useLocation()
+  if (pathname.length > 1 && pathname.endsWith("/")) {
+    const normalized = pathname.replace(/\/+$/, "") || "/"
+    return <Navigate to={`${normalized}${search}${hash}`} replace />
+  }
+  return <>{children}</>
+}
+
 export function App() {
   return (
     <>
       <GlobalRoseLoader />
       <ScrollToTop />
+      <TrailingSlashRedirect>
       <AppShell>
         <React.Suspense fallback={<RoseLoader fullScreen />}>
         <Routes>
@@ -204,6 +214,7 @@ export function App() {
         </Routes>
         </React.Suspense>
       </AppShell>
+      </TrailingSlashRedirect>
       <ToastContainer />
     </>
   );

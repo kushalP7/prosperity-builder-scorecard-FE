@@ -38,7 +38,8 @@ import {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, currentUser, logout, setCurrentUser } = useAppStore()
   const router = useRouter()
-  const pathname = usePathname()
+  const rawPathname = usePathname()
+  const pathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname
   const [mounted, setMounted] = React.useState(false)
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
   const entitlementRefreshed = React.useRef(false)
