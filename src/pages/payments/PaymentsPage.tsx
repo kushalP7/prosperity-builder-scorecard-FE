@@ -5,16 +5,18 @@ import {
   MagnifyingGlassIcon,
   XIcon,
   UserIcon,
-  PrinterIcon,
+  FileTextIcon,
 } from "@phosphor-icons/react"
 import { Button } from "@/components/ui/button"
 import { Modal } from "@/components/ui/modal"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import { DataTable } from "@/components/ui/data-table"
+import { Dropdown } from "@/components/ui/dropdown"
+import { DatePicker } from "@/components/ui/date-picker"
 import { ColumnDef, SortingState } from "@tanstack/react-table"
 import { apiClient } from "@/lib/api"
-import { downloadPaymentReceiptPdf } from "@/lib/payment-receipt"
+import { downloadPaidInvoicePdf } from "@/lib/invoice-download"
 
 export type PaymentTrackingStatus = 'Paid' | 'Partially Paid' | 'Payment Hold' | 'Overdue' | 'Failed' | 'Refunded';
 
@@ -34,6 +36,8 @@ export interface AuditTransactionRow {
   stageUnlocked: boolean;
   stageLabel: string;
   date: string;
+  /** ISO timestamp the payment was recorded, used to sort the Payment Date column. */
+  recordedAt: string;
 }
 
 const ITEMS_PER_PAGE = 10;
@@ -74,8 +78,9 @@ function mapLedgerRow(raw: any): AuditTransactionRow {
         ? "Step 1: Checkout Failed"
         : status === "Refunded"
           ? "Package Cancelled / Refunded"
-          : "Step 1: Awaiting Full Payment",
+          : "Step 1: Awaiting Payment",
     date: formatLedgerDate(raw.date),
+    recordedAt: raw.date ? new Date(raw.date).toISOString() : "",
   };
 }
 
@@ -84,6 +89,9 @@ export default function PaymentsPage() {
   const [searchQuery, setSearchQuery] = React.useState("");
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<string>("all");
+  const [paymentTypeFilter, setPaymentTypeFilter] = React.useState<string>("all");
+  const [dateFrom, setDateFrom] = React.useState("");
+  const [dateTo, setDateTo] = React.useState("");
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(ITEMS_PER_PAGE);
   const [totalItems, setTotalItems] = React.useState(0);
@@ -91,7 +99,7 @@ export default function PaymentsPage() {
   const [mounted, setMounted] = React.useState(false);
   const isFirstSearchDebounce = React.useRef(true);
   const [isLoading, setIsLoading] = React.useState(true);
-  const [packagePrices, setPackagePrices] = React.useState({ scorecard: 15000, subscription: 36000, combined: 48000 });
+  const [packagePrices, setPackagePrices] = React.useState({ scorecard: 15000, subscription: 12000, combined: 48000 });
   const [metrics, setMetrics] = React.useState({
     totalCollected: 0,
     paidCount: 0,
@@ -101,6 +109,7 @@ export default function PaymentsPage() {
     subscriptionCount: 0,
     combinedCount: 0,
     totalCount: 0,
+    customerCount: 0,
   });
 
   // Receipt Modal State
@@ -154,7 +163,7 @@ export default function PaymentsPage() {
       const byType = Object.fromEntries(packages.map((p) => [p.packageType, p.amount]));
       setPackagePrices({
         scorecard: Number(byType.scorecard_only || 15000),
-        subscription: Number(byType.subscription || 36000),
+        subscription: Number(byType.subscription || 12000),
         combined: Number(byType.combined || 48000),
       });
     })();
@@ -169,6 +178,9 @@ export default function PaymentsPage() {
       const ledger = await apiClient.getPaymentLedger({
         search: debouncedSearch.trim(),
         status: statusFilter,
+        paymentType: paymentTypeFilter,
+        dateFrom,
+        dateTo,
         page: currentPage,
         limit: pageSize,
       });
@@ -189,12 +201,13 @@ export default function PaymentsPage() {
           subscriptionCount: Number(ledger.summary.subscriptionCount || 0),
           combinedCount: Number(ledger.summary.combinedCount || 0),
           totalCount: Number(ledger.summary.totalCount || 0),
+          customerCount: Number(ledger.summary.customerCount || 0),
         });
       }
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, statusFilter, currentPage, pageSize]);
+  }, [debouncedSearch, statusFilter, paymentTypeFilter, dateFrom, dateTo, currentPage, pageSize]);
 
   React.useEffect(() => {
     if (mounted) loadLedger();
@@ -259,7 +272,7 @@ export default function PaymentsPage() {
   const paymentColumns = React.useMemo<ColumnDef<AuditTransactionRow>[]>(() => [
     {
       accessorKey: "customerName",
-      header: "Order / Customer",
+      header: "Order / Client",
       cell: ({ row }) => {
         const txn = row.original;
         return (
@@ -277,7 +290,7 @@ export default function PaymentsPage() {
               >
                 {txn.customerName}
               </div>
-              <div className="text-[10px] text-slate-400 font-mono">{txn.orderNumber} • {txn.date}</div>
+              <div className="text-[10px] text-slate-400 font-mono">{txn.orderNumber}</div>
             </div>
           </div>
         );
@@ -300,6 +313,14 @@ export default function PaymentsPage() {
       ),
     },
     {
+      id: "recordedAt",
+      accessorKey: "recordedAt",
+      header: "Payment Date",
+      cell: ({ row }) => (
+        <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">{row.original.date || "—"}</span>
+      ),
+    },
+    {
       accessorKey: "status",
       header: "Payment Tracking Status",
       cell: ({ row }) => renderStatusBadge(row.original.status),
@@ -316,7 +337,7 @@ export default function PaymentsPage() {
           onClick={() => setSelectedReceiptTxn(row.original)}
           className="text-xs font-bold text-[#B5111B] hover:text-[#8F0D15] hover:bg-red-50 cursor-pointer rounded-xl h-7 px-2.5"
         >
-          View Receipt
+          View Details
         </Button>
       ),
     },
@@ -376,7 +397,7 @@ export default function PaymentsPage() {
             <div className="space-y-1">
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-red-100 block drop-shadow-xs">Scorecard Only</span>
               <h3 className="text-2xl sm:text-3xl font-black text-white leading-none tracking-tight drop-shadow-md">
-                ${packagePrices.scorecard.toLocaleString("en-US")} <span className="text-xs font-bold text-red-100">/ Plan</span>
+                ${packagePrices.scorecard.toLocaleString("en-US")} <span className="text-xs font-bold text-red-100">/ 2 installments</span>
               </h3>
               <span className="text-[10px] font-bold text-white flex items-center gap-1 mt-1.5 bg-black/40 backdrop-blur-md border border-white/20 px-2.5 py-0.5 rounded-full w-fit">
                 {metrics.scorecardOnlyCount} orders
@@ -413,13 +434,17 @@ export default function PaymentsPage() {
 
           <div className="relative z-10 flex items-center justify-between">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-100 block drop-shadow-xs">Multi-Year & Combined</span>
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-100 block drop-shadow-xs">Subsequent Reports</span>
               <h3 className="text-xl sm:text-2xl font-black text-white leading-tight tracking-tight drop-shadow-md">
-                ${(packagePrices.subscription / 1000).toFixed(0)}k{" "}
+                ${packagePrices.subscription.toLocaleString("en-US")}{" "}
+                <span className="text-xs font-bold text-slate-100">/ Update</span>
+                {/* Combined package retired (kept commented):
                 <span className="text-xl sm:text-2xl font-black text-white leading-tight tracking-tight drop-shadow-md">/ ${(packagePrices.combined / 1000).toFixed(0)}k</span>
+                */}
               </h3>
               <span className="text-[10px] font-bold text-white flex items-center gap-1 mt-1.5 bg-black/40 backdrop-blur-md border border-white/20 px-2.5 py-0.5 rounded-full w-fit">
-                Sub {metrics.subscriptionCount} · Combined {metrics.combinedCount}
+                {metrics.subscriptionCount} payments
+                {/* · Combined {metrics.combinedCount} */}
               </span>
             </div>
             <div className="w-16 sm:w-20 h-10 shrink-0 opacity-95 group-hover:scale-110 transition-transform duration-300 pr-1 flex items-center justify-center">
@@ -433,7 +458,7 @@ export default function PaymentsPage() {
           </div>
         </div>
 
-        {/* Card 4: Holds & Overdue (DARK CHARCOAL) */}
+        {/* Card 4: Distinct customers with a recorded payment */}
         <div className="relative rounded-2xl p-3.5 sm:p-4 overflow-hidden bg-[#0f172a] text-white shadow-md hover:shadow-xl transition-all duration-300 group cursor-default border border-slate-800">
           <div
             className="absolute inset-0 bg-cover bg-center opacity-50 group-hover:scale-105 transition-transform duration-700 pointer-events-none"
@@ -450,13 +475,12 @@ export default function PaymentsPage() {
 
           <div className="relative z-10 flex items-center justify-between">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-200 block drop-shadow-xs">Failed & Refunded</span>
-              <h3 className="text-2xl sm:text-3xl font-black text-amber-400 leading-none tracking-tight drop-shadow-md">
-                {metrics.failedCount + metrics.refundedCount}{" "}
-                <span className="text-xs font-bold text-slate-200">Attempts</span>
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-200 block drop-shadow-xs">Clients Paid</span>
+              <h3 className="text-2xl sm:text-3xl font-black text-white leading-none tracking-tight drop-shadow-md">
+                {metrics.customerCount}
               </h3>
               <span className="text-[10px] font-bold text-white flex items-center gap-1 mt-1.5 bg-black/40 backdrop-blur-md border border-white/20 px-2.5 py-0.5 rounded-full w-fit">
-                Failed {metrics.failedCount} · Refunded {metrics.refundedCount}
+                Distinct clients
               </span>
             </div>
             <div className="w-20 sm:w-24 h-10 shrink-0 opacity-95 group-hover:scale-110 transition-transform duration-300 pr-1">
@@ -477,7 +501,7 @@ export default function PaymentsPage() {
             <MagnifyingGlassIcon weight="bold" className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by Customer, Order #, Project or Type..."
+              placeholder="Search by Client, Order #, Project or Type..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-8 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-[#B5111B] shadow-2xs font-medium"
@@ -492,13 +516,14 @@ export default function PaymentsPage() {
             )}
           </div>
 
-          {/* Segmented Filter Pills — attempt statuses */}
+          {/* Status pills (All / Paid / Failed) removed from the toolbar for now:
           <div className="bg-white p-1 rounded-xl border border-slate-200 flex items-center gap-1 overflow-x-auto shadow-2xs">
             {([
               { id: "all", label: `All (${metrics.totalCount})`, active: "bg-[#B5111B] text-white", idle: "text-slate-600 hover:bg-slate-50" },
               { id: "paid", label: `Paid (${metrics.paidCount})`, active: "bg-emerald-600 text-white", idle: "text-slate-600 hover:bg-emerald-50 hover:text-emerald-700" },
               { id: "failed", label: `Failed (${metrics.failedCount})`, active: "bg-rose-900 text-white", idle: "text-slate-600 hover:bg-rose-50 hover:text-rose-700" },
-              { id: "refunded", label: `Refunded (${metrics.refundedCount})`, active: "bg-slate-700 text-white", idle: "text-slate-600 hover:bg-slate-100" },
+              // Refunded filter temporarily disabled (refunds are off for now):
+              // { id: "refunded", label: `Refunded (${metrics.refundedCount})`, active: "bg-slate-700 text-white", idle: "text-slate-600 hover:bg-slate-100" },
             ] as const).map((tab) => (
               <button
                 key={tab.id}
@@ -516,6 +541,60 @@ export default function PaymentsPage() {
                 {tab.label}
               </button>
             ))}
+          </div>
+          */}
+
+          {/* Payment type + recorded-date filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Dropdown
+              value={paymentTypeFilter}
+              onChange={(v) => {
+                setPaymentTypeFilter(v);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "all", label: "All payment types" },
+                { value: "installment_1", label: "Installment 1 (on order)" },
+                { value: "installment_2", label: "Installment 2 (on delivery)" },
+                { value: "subsequent", label: "Subsequent Reports" },
+              ]}
+              highlightSelected
+              defaultValue="all"
+              align="right"
+            />
+            <DatePicker
+              value={dateFrom}
+              onChange={(v) => {
+                setDateFrom(v);
+                setCurrentPage(1);
+              }}
+              max={dateTo || undefined}
+              placeholder="Recorded from"
+              align="right"
+            />
+            <DatePicker
+              value={dateTo}
+              onChange={(v) => {
+                setDateTo(v);
+                setCurrentPage(1);
+              }}
+              min={dateFrom || undefined}
+              placeholder="Recorded to"
+              align="right"
+            />
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom("");
+                  setDateTo("");
+                  setCurrentPage(1);
+                }}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                Clear dates
+              </button>
+            )}
           </div>
         </div>
 
@@ -536,12 +615,12 @@ export default function PaymentsPage() {
         />
             </div>
 
-      {/* RECEIPT MODAL */}
+      {/* PAYMENT DETAILS MODAL */}
       {selectedReceiptTxn && (
         <Modal
           isOpen={!!selectedReceiptTxn}
           onClose={() => setSelectedReceiptTxn(null)}
-          title="Payment Audit Receipt & Settlement Details"
+          title="Payment Details"
           className="max-w-md w-[94%] sm:w-full rounded-2xl sm:rounded-3xl"
         >
           <div className="space-y-4 text-left">
@@ -578,17 +657,12 @@ export default function PaymentsPage() {
                 size="sm"
                 disabled={!selectedReceiptTxn.orderId}
                 onClick={() =>
-                  void downloadPaymentReceiptPdf({
-                    orderId: selectedReceiptTxn.orderId,
-                    attemptId: selectedReceiptTxn.id,
-                    id: selectedReceiptTxn.id,
-                    orderNumber: selectedReceiptTxn.orderNumber,
-                  })
+                  void downloadPaidInvoicePdf(selectedReceiptTxn.orderId, selectedReceiptTxn.orderNumber, selectedReceiptTxn.id)
                 }
                 className="bg-[#B5111B] hover:bg-[#8F0D15] text-white rounded-xl font-bold text-xs"
               >
-                <PrinterIcon className="w-3.5 h-3.5 mr-1" weight="bold" />
-                Download PDF
+                <FileTextIcon className="w-3.5 h-3.5 mr-1" weight="bold" />
+                Download Invoice
               </Button>
             </div>
           </div>

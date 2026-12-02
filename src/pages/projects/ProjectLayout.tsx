@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useAppStore } from "@/store"
-import { Link, usePathname, useRouter, useParams } from "@/lib/router-compat"
+import { Link, usePathname, useRouter, useParams, useSearchParams } from "@/lib/router-compat"
 import { Outlet } from "react-router-dom"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -21,6 +21,7 @@ import {
 import { apiClient } from "@/lib/api"
 import { Spinner } from "@/components/ui/loader"
 import { toast } from "@/components/ui/toast"
+import { downloadDetailedReportPdf, downloadInitialReportPdf } from "@/lib/initial-report-download"
 import { isCustomerRole, hasPermission } from "@/lib/permissions"
 import { Dropdown } from "@/components/ui/dropdown"
 import {
@@ -88,6 +89,14 @@ function groupStagedBySource(staged: StagedMetric[]): SyncSummary['bySource'] {
     .sort((a, b) => a.source.localeCompare(b.source))
 }
 
+const CYCLE_STATUS_LABEL: Record<string, string> = {
+  INTAKE_PENDING: "Intake",
+  INTAKE_SUBMITTED: "Intake submitted",
+  CALCULATED: "Calculated",
+  IN_REVIEW: "In review",
+  PUBLISHED: "Released",
+}
+
 export default function ProjectLayout({
   children,
 }: {
@@ -97,6 +106,7 @@ export default function ProjectLayout({
   const id = routeParams.id || ""
   const pathname = usePathname()
   const router = useRouter()
+  const searchParams = useSearchParams()
 
   const { projects, templates, assignSectionsToProject, assignSectionToProject, fetchTemplates, currentUser } = useAppStore()
   const project = projects.find(p => p.id === id)
@@ -106,10 +116,11 @@ export default function ProjectLayout({
 
   React.useEffect(() => {
     if (isCustomer && pathname.includes('/calibration') && id) {
-      router.replace(`/projects/${id}/intake`)
+      const cycle = searchParams.get("cycle")
+      router.replace(`/projects/${id}/intake${cycle ? `?cycle=${cycle}` : ""}`)
       toast.error('Calibration is available to Rose Associates staff only.')
     }
-  }, [isCustomer, pathname, id, router])
+  }, [isCustomer, pathname, id, router, searchParams])
 
   const [isAssignModalOpen, setIsAssignModalOpen] = React.useState(false)
   const [selectedSectionIds, setSelectedSectionIds] = React.useState<string[]>([])
@@ -120,6 +131,7 @@ export default function ProjectLayout({
   const [isSyncResultOpen, setIsSyncResultOpen] = React.useState(false)
   const [syncSummary, setSyncSummary] = React.useState<SyncSummary | null>(null)
   const [isSavingLocation, setIsSavingLocation] = React.useState(false)
+  const [downloadingReport, setDownloadingReport] = React.useState<"initial" | "detailed" | null>(null)
   const seStates = React.useMemo(() => getSeStates(), [])
   const locationJurisdiction: 'CITY' | 'COUNTY' = React.useMemo(() => {
     if (String(project?.jurisdictionType || '').toUpperCase() === 'CITY') return 'CITY'
@@ -254,7 +266,7 @@ export default function ProjectLayout({
       return
     }
     if (!project?.assignedSections || project.assignedSections.length === 0) {
-      toast.error('Please assign at least one section before syncing and calculating.')
+      toast.error('Please assign a section first before syncing live APIs.')
       return
     }
     if (project?.locationConfirmed !== true) {
@@ -321,9 +333,10 @@ export default function ProjectLayout({
   React.useEffect(() => {
     // Base project route opens Client Intake first (workflow step 1)
     if (pathname === `/projects/${id}`) {
-      router.replace(`/projects/${id}/intake`)
+      const cycle = searchParams.get("cycle")
+      router.replace(`/projects/${id}/intake${cycle ? `?cycle=${cycle}` : ""}`)
     }
-  }, [pathname, id, router])
+  }, [pathname, id, router, searchParams])
 
   React.useEffect(() => {
     let isMounted = true;
@@ -332,7 +345,7 @@ export default function ProjectLayout({
       fetchTemplates();
 
       // If project is not in store, or only has summary without categories
-      if (!project || !project.assignedSections || project.assignedSections.some(s => !s.categories)) {
+      if (!project || !project.cycles || !project.assignedSections || project.assignedSections.some(s => !s.categories)) {
         setIsLoadingProject(true);
         try {
           const fresh = await apiClient.getProject(id);
@@ -383,6 +396,52 @@ export default function ProjectLayout({
   }
 
 
+
+  const cycleSlots = project.cycles?.slots || []
+  // Only cycles that exist from payment — hide locked/future placeholders.
+  const openedCycleSlots = cycleSlots.filter((slot) => Boolean(slot.cycle) && !slot.locked)
+  const requestedCycleId = searchParams.get("cycle")
+  const selectedSlot =
+    openedCycleSlots.find((slot) => slot.cycle?.id === requestedCycleId) ||
+    openedCycleSlots.find((slot) => slot.active) ||
+    null
+  const viewingPast = Boolean(selectedSlot && !selectedSlot.active && selectedSlot.cycle)
+  const cycleQuery = viewingPast && selectedSlot?.cycle ? `?cycle=${selectedSlot.cycle.id}` : ""
+  const displayStatus = selectedSlot?.cycle?.status || project.status || "INTAKE_PENDING"
+  const shownInitialUrl = viewingPast ? selectedSlot?.cycle?.initialReportUrl : project.initialReportUrl
+  const shownInitialName = viewingPast ? selectedSlot?.cycle?.initialReportFileName : project.initialReportFileName
+  const shownDetailedUrl = viewingPast ? selectedSlot?.cycle?.certifiedReportUrl : project.certifiedReportUrl
+  const shownDetailedName = viewingPast ? selectedSlot?.cycle?.certifiedReportFileName : project.certifiedReportFileName
+  const downloadCycleId = viewingPast ? selectedSlot?.cycle?.id : undefined
+
+  const formatCycleOptionLabel = (slot: (typeof cycleSlots)[number]) => {
+    const statusLabel = slot.cycle
+      ? CYCLE_STATUS_LABEL[slot.cycle.status] || slot.cycle.status
+      : ""
+    const detail = slot.active ? `Active · ${statusLabel}` : statusLabel
+    return detail ? `${slot.label} - ${detail}` : slot.label
+  }
+
+  const handleHeaderDownload = async (kind: "initial" | "detailed") => {
+    if (downloadingReport) return
+    setDownloadingReport(kind)
+    try {
+      if (kind === "initial") {
+        await downloadInitialReportPdf(project.id, shownInitialName, downloadCycleId)
+      } else {
+        await downloadDetailedReportPdf(project.id, shownDetailedName, downloadCycleId)
+      }
+    } finally {
+      setDownloadingReport(null)
+    }
+  }
+
+  const selectCycle = (sequence: number) => {
+    const slot = openedCycleSlots.find((s) => s.sequence === sequence)
+    if (!slot?.cycle) return
+    if (slot.active) router.push(pathname)
+    else router.push(`${pathname}?cycle=${slot.cycle.id}`)
+  }
 
   const handleToggleSelectAll = (availTemplates: typeof availableTemplates) => {
     if (selectedSectionIds.length === availTemplates.length) {
@@ -465,8 +524,8 @@ export default function ProjectLayout({
     <div className="space-y-6 flex flex-col h-full">
       {/* Header */}
       <div className="shrink-0">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/projects"
               className="p-2 -ml-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors flex items-center justify-center shrink-0"
@@ -474,21 +533,39 @@ export default function ProjectLayout({
             >
               <ArrowLeftIcon weight="bold" className="h-6 w-6" />
             </Link>
-            <div>
-              <div className="flex items-center gap-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">{project.name}</h2>
-                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${project.status === 'PUBLISHED'
+                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${displayStatus === 'PUBLISHED'
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                  : project.status === 'IN_REVIEW'
+                  : displayStatus === 'IN_REVIEW'
                     ? 'bg-purple-50 text-purple-700 border-purple-300'
-                    : project.status === 'CALCULATED'
+                    : displayStatus === 'CALCULATED'
                       ? 'bg-blue-50 text-blue-700 border-blue-300'
-                      : project.status === 'INTAKE_SUBMITTED'
+                      : displayStatus === 'INTAKE_SUBMITTED'
                         ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
                         : 'bg-amber-50 text-amber-700 border-amber-300'
                   }`}>
-                  {project.status || 'INTAKE_PENDING'}
+                  {CYCLE_STATUS_LABEL[displayStatus] || displayStatus}
                 </span>
+                {openedCycleSlots.length > 1 ? (
+                  <Dropdown
+                    value={String(selectedSlot?.sequence ?? "")}
+                    onChange={(value) => selectCycle(Number(value))}
+                    size="sm"
+                    align="left"
+                    title="Report"
+                    buttonClassName="min-w-[200px] h-8"
+                    options={openedCycleSlots.map((slot) => ({
+                      value: String(slot.sequence),
+                      label: formatCycleOptionLabel(slot),
+                    }))}
+                  />
+                ) : openedCycleSlots.length === 1 || selectedSlot ? (
+                  <span className="inline-flex items-center min-w-[200px] h-8 px-3 text-xs font-bold text-slate-700 bg-white border border-slate-200 rounded-xl select-none">
+                    {formatCycleOptionLabel(selectedSlot || openedCycleSlots[0])}
+                  </span>
+                ) : null}
               </div>
               <p className="text-muted-foreground mt-1 text-xs">
                 Client: {project.clientName} &bull; {project.year} &bull; {project.packageType || 'Standard Scorecard'}
@@ -515,44 +592,54 @@ export default function ProjectLayout({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-            {project.initialReportUrl && (
-              <a
-                href={project.initialReportUrl}
-                download={project.initialReportFileName || 'Initial-Scorecard-Report.pdf'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center h-9 px-3 rounded-md border border-sky-200 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100 transition-colors"
+            {shownInitialUrl && (
+              <button
+                type="button"
+                onClick={() => void handleHeaderDownload("initial")}
+                disabled={downloadingReport !== null}
+                className="inline-flex items-center h-9 px-3 rounded-md border border-sky-200 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100 transition-colors disabled:opacity-70 disabled:pointer-events-none"
                 title="Download initial scorecard report"
+                aria-busy={downloadingReport === "initial"}
               >
-                <DownloadSimpleIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
-                Initial Report
-              </a>
+                {downloadingReport === "initial" ? (
+                  <Spinner className="h-3.5 w-3.5 mr-1.5" />
+                ) : (
+                  <DownloadSimpleIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
+                )}
+                {downloadingReport === "initial" ? "Downloading…" : "Initial Report"}
+              </button>
             )}
-            {project.certifiedReportUrl && (
-              <a
-                href={project.certifiedReportUrl}
-                download={project.certifiedReportFileName || 'Detailed-Scorecard-Report.pdf'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center h-9 px-3 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors"
+            {shownDetailedUrl && (
+              <button
+                type="button"
+                onClick={() => void handleHeaderDownload("detailed")}
+                disabled={downloadingReport !== null}
+                className="inline-flex items-center h-9 px-3 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors disabled:opacity-70 disabled:pointer-events-none"
                 title="Download detailed scorecard report"
+                aria-busy={downloadingReport === "detailed"}
               >
-                <DownloadSimpleIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
-                Detailed Report
-              </a>
+                {downloadingReport === "detailed" ? (
+                  <Spinner className="h-3.5 w-3.5 mr-1.5" />
+                ) : (
+                  <DownloadSimpleIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
+                )}
+                {downloadingReport === "detailed" ? "Downloading…" : "Detailed Report"}
+              </button>
             )}
-            <Button
-              onClick={() => {
-                setSelectedSectionIds([])
-                setIsAssignModalOpen(true)
-                fetchTemplates()
-              }}
-              size="sm"
-              variant="outline"
-            >
-              <PlusIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
-              Assign Section
-            </Button>
+            {currentUser?.role === 'super_admin' && !viewingPast && (
+              <Button
+                onClick={() => {
+                  setSelectedSectionIds([])
+                  setIsAssignModalOpen(true)
+                  fetchTemplates()
+                }}
+                size="sm"
+                variant="outline"
+              >
+                <PlusIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
+                Assign Section
+              </Button>
+            )}
           </div>
         </div>
 
@@ -561,7 +648,7 @@ export default function ProjectLayout({
           {/* Phase Navigation Tabs — Intake → Executive → Calibration */}
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/90 shadow-2xs overflow-x-auto">
             <Link
-              href={`/projects/${id}/intake`}
+              href={`/projects/${id}/intake${cycleQuery}`}
               className={cn(
                 "group flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm transition-all duration-150 whitespace-nowrap cursor-pointer select-none",
                 pathname.includes('/intake')
@@ -579,7 +666,7 @@ export default function ProjectLayout({
             </Link>
 
             <Link
-              href={`/projects/${id}/data`}
+              href={`/projects/${id}/data${cycleQuery}`}
               className={cn(
                 "group flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm transition-all duration-150 whitespace-nowrap cursor-pointer select-none",
                 pathname.includes('/data')
@@ -598,7 +685,7 @@ export default function ProjectLayout({
 
             {canRunCalibration && (
               <Link
-                href={`/projects/${id}/calibration`}
+                href={`/projects/${id}/calibration${cycleQuery}`}
                 className={cn(
                   "group flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm transition-all duration-150 whitespace-nowrap cursor-pointer select-none",
                   pathname.includes('/calibration')
@@ -618,7 +705,7 @@ export default function ProjectLayout({
           </div>
 
           {/* Sync Live APIs & Calculate — staff only */}
-          {!pathname.includes('/calibration') && canRunIngestion && (
+          {!pathname.includes('/calibration') && canRunIngestion && !viewingPast && (
             <div className="flex items-center gap-2.5 shrink-0">
               {syncMessage && (
                 <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg flex items-center gap-1.5 animate-in fade-in shadow-2xs">
@@ -630,19 +717,20 @@ export default function ProjectLayout({
                 const hasAssigned = (project.assignedSections || []).length > 0;
                 const locationOk = project.locationConfirmed === true;
                 const canSync = hasAssigned && locationOk;
+                // Stay clickable when something is missing so handleSyncLiveApis can explain what to fix.
                 return (
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={handleSyncLiveApis}
-                    disabled={isSyncing || !canSync}
+                    disabled={isSyncing}
                     className={cn(
                       "text-xs h-9 rounded-xl px-4 border-red-200/90 bg-red-50/80 text-[#B5111B] hover:bg-red-100 hover:border-red-300 font-bold shadow-xs flex items-center gap-2 transition-all",
-                      !canSync ? "opacity-40 cursor-not-allowed hover:bg-red-50/80" : "cursor-pointer active:scale-98"
+                      !canSync ? "opacity-60 cursor-pointer" : "cursor-pointer active:scale-98"
                     )}
                     title={
                       !hasAssigned
-                        ? "Assign at least one section before calculating"
+                        ? "Assign a section first, then sync and calculate"
                         : !locationOk
                           ? "Confirm project state and county before syncing"
                           : "Sync live external APIs and recalculate project scores"

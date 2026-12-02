@@ -315,8 +315,18 @@ export const apiClient = {
       const res = await fetchWithTimeout(`${API_BASE}/users/${id}`, {
         method: 'DELETE',
       });
-      const json = await res.json();
-      return { success: res.ok, message: json.message };
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          success: false,
+          message:
+            json?.error?.message ||
+            json?.message ||
+            (Array.isArray(json?.message) ? json.message.join(' ') : null) ||
+            'Failed to delete user',
+        };
+      }
+      return { success: true, message: json.message || json?.data?.message };
     } catch (err: any) {
       return { success: false, message: err.message };
     }
@@ -470,6 +480,7 @@ export const apiClient = {
     status?: string;
     page?: number;
     limit?: number;
+    customerUserId?: string;
   }): Promise<any | null> {
     try {
       const q = new URLSearchParams();
@@ -477,6 +488,7 @@ export const apiClient = {
       if (params?.status && params.status !== 'all') q.set('status', params.status);
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
+      if (params?.customerUserId) q.set('customerUserId', params.customerUserId);
       const qs = q.toString() ? `?${q.toString()}` : '';
       const res = await fetchWithTimeout(`${API_BASE}/projects${qs}`);
       if (!res.ok) return null;
@@ -998,6 +1010,13 @@ export const apiClient = {
     description: string;
     amount: number;
     currency: string;
+    /** Payment schedule: one invoice per installment. */
+    installments?: Array<{
+      sequence: number;
+      amount: number;
+      dueEvent: 'on_order' | 'on_delivery';
+      label: string;
+    }>;
   }>> {
     try {
       const res = await fetchWithTimeout(`${API_BASE}/orders/packages`);
@@ -1117,10 +1136,36 @@ export const apiClient = {
     }
   },
 
+  /** Initial-report projects the customer can still order updates for (max 3 each). */
+  async getUpdateEligibility(): Promise<Array<{
+    projectId: string;
+    name: string;
+    county?: string | null;
+    state?: string | null;
+    year?: number | null;
+    orderNumber?: string;
+    updatesUsed: number;
+    updatesRemaining: number;
+    nextUpdateNumber?: number;
+    maxUpdates: number;
+    blockedReason?: string | null;
+  }>> {
+    try {
+      const res = await fetchWithTimeout(`${API_BASE}/orders/mine/update-eligibility`);
+      if (!res.ok) return [];
+      return (await unpackJson(res)) || [];
+    } catch {
+      return [];
+    }
+  },
+
   async createOrder(payload: {
-    packageType: 'scorecard_only' | 'subscription' | 'combined';
+    // 'combined' is retired for new orders (kept in the type for legacy rows).
+    packageType: 'scorecard_only' | 'subscription';
     customerName: string;
     organization?: string;
+    /** Subscription (update) orders: the initial-report project to update. */
+    parentProjectId?: string;
     checkoutMethod?: 'invoice';
   }): Promise<{ success: boolean; data?: any; message?: string }> {
     try {
@@ -1139,16 +1184,15 @@ export const apiClient = {
     }
   },
 
-  async downloadPaymentReceipt(
+  async downloadPaidInvoice(
     orderId: string,
-    attemptId: string,
+    attemptId?: string | null,
   ): Promise<{ success: boolean; blob?: Blob; filename?: string; message?: string }> {
     try {
-      const res = await fetchWithTimeout(
-        `${API_BASE}/orders/${encodeURIComponent(orderId)}/receipts/${encodeURIComponent(attemptId)}`,
-      );
+      const qs = attemptId ? `?attemptId=${encodeURIComponent(attemptId)}` : '';
+      const res = await fetchWithTimeout(`${API_BASE}/orders/${encodeURIComponent(orderId)}/invoice${qs}`);
       if (!res.ok) {
-        let message = 'Could not download receipt PDF';
+        let message = 'Could not download invoice PDF';
         try {
           const json = await res.json();
           message = json?.message || json?.error?.message || message;
@@ -1163,7 +1207,7 @@ export const apiClient = {
       return {
         success: true,
         blob,
-        filename: match?.[1] || `Receipt-${orderId}.pdf`,
+        filename: match?.[1]?.trim() || undefined,
       };
     } catch (err: any) {
       return { success: false, message: err?.message || 'Network error' };
@@ -1172,11 +1216,13 @@ export const apiClient = {
 
   async markOrderPaid(
     orderId: string,
+    options?: { sendInvoice?: boolean },
   ): Promise<{ success: boolean; data?: any; message?: string }> {
     try {
       const res = await fetchWithTimeout(`${API_BASE}/orders/${orderId}/mark-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendInvoice: options?.sendInvoice !== false }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -1210,10 +1256,12 @@ export const apiClient = {
   async sendOrderProjectReport(
     orderId: string,
     projectId: string,
+    cycleId?: string | null,
   ): Promise<{ success: boolean; data?: any; message?: string }> {
     try {
+      const q = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
       const res = await fetchWithTimeout(
-        `${API_BASE}/orders/${orderId}/projects/${projectId}/send-report`,
+        `${API_BASE}/orders/${orderId}/projects/${projectId}/send-report${q}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1258,6 +1306,9 @@ export const apiClient = {
     search?: string;
     page?: number;
     limit?: number;
+    paymentType?: string;
+    dateFrom?: string;
+    dateTo?: string;
   }): Promise<{
     data: any[];
     total: number;
@@ -1272,6 +1323,9 @@ export const apiClient = {
       if (params?.search?.trim()) qs.set('search', params.search.trim());
       if (params?.page) qs.set('page', String(params.page));
       if (params?.limit) qs.set('limit', String(params.limit));
+      if (params?.paymentType && params.paymentType !== 'all') qs.set('paymentType', params.paymentType);
+      if (params?.dateFrom) qs.set('dateFrom', params.dateFrom);
+      if (params?.dateTo) qs.set('dateTo', params.dateTo);
       const q = qs.toString();
       const res = await fetchWithTimeout(`${API_BASE}/orders/payments${q ? `?${q}` : ''}`);
       if (!res.ok) return null;
@@ -1351,9 +1405,44 @@ export const apiClient = {
     }
   },
 
-  async getQuestionnaireSubmission(projectId: string): Promise<any> {
+  async getProjectCycles(projectId: string): Promise<{
+    activeCycleId: string | null
+    slots: Array<{
+      sequence: number
+      label: string
+      active: boolean
+      cycle: { status?: string; frozen?: boolean } | null
+    }>
+  } | null> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/intake/project/${projectId}`);
+      const res = await fetchWithTimeout(
+        `${API_BASE}/projects/${encodeURIComponent(projectId)}/cycles`,
+      );
+      if (!res.ok) return null;
+      return await unpackJson(res);
+    } catch (err) {
+      console.error('apiClient getProjectCycles error:', err);
+      return null;
+    }
+  },
+
+  async getProjectCycle(projectId: string, cycleId: string): Promise<any | null> {
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE}/projects/${encodeURIComponent(projectId)}/cycles/${encodeURIComponent(cycleId)}`,
+      );
+      if (!res.ok) return null;
+      return await unpackJson(res);
+    } catch (err) {
+      console.error('apiClient getProjectCycle error:', err);
+      return null;
+    }
+  },
+
+  async getQuestionnaireSubmission(projectId: string, cycleId?: string | null): Promise<any> {
+    try {
+      const q = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
+      const res = await fetchWithTimeout(`${API_BASE}/intake/project/${projectId}${q}`);
       if (!res.ok) return null;
       return await unpackJson(res);
     } catch {
@@ -1468,10 +1557,12 @@ export const apiClient = {
 
   async downloadTopLowPerformingPdf(
     projectId: string,
+    cycleId?: string | null,
   ): Promise<{ success: boolean; blob?: Blob; filename?: string; message?: string }> {
     try {
+      const q = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
       const res = await fetchWithTimeout(
-        `${API_BASE}/calibration/project/${encodeURIComponent(projectId)}/top-low-pdf`,
+        `${API_BASE}/calibration/project/${encodeURIComponent(projectId)}/top-low-pdf${q}`,
       );
       if (!res.ok) {
         let message = 'Could not download Top & Lowest PDF';
@@ -1496,9 +1587,73 @@ export const apiClient = {
     }
   },
 
+  async downloadInitialReportPdf(
+    projectId: string,
+    cycleId?: string | null,
+  ): Promise<{ success: boolean; blob?: Blob; filename?: string; message?: string }> {
+    try {
+      const q = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
+      const res = await fetchWithTimeout(
+        `${API_BASE}/projects/${encodeURIComponent(projectId)}/initial-report/download${q}`,
+      );
+      if (!res.ok) {
+        let message = 'Could not download initial scorecard PDF';
+        try {
+          const json = await res.json();
+          message = json?.message || json?.error?.message || message;
+        } catch {
+          /* binary */
+        }
+        return { success: false, message };
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const match = /filename="?([^";]+)"?/i.exec(disposition);
+      return {
+        success: true,
+        blob,
+        filename: match?.[1]?.trim() || undefined,
+      };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error' };
+    }
+  },
+
+  async downloadDetailedReportPdf(
+    projectId: string,
+    cycleId?: string | null,
+  ): Promise<{ success: boolean; blob?: Blob; filename?: string; message?: string }> {
+    try {
+      const q = cycleId ? `?cycleId=${encodeURIComponent(cycleId)}` : '';
+      const res = await fetchWithTimeout(
+        `${API_BASE}/projects/${encodeURIComponent(projectId)}/detailed-report/download${q}`,
+      );
+      if (!res.ok) {
+        let message = 'Could not download detailed scorecard PDF';
+        try {
+          const json = await res.json();
+          message = json?.message || json?.error?.message || message;
+        } catch {
+          /* binary */
+        }
+        return { success: false, message };
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const match = /filename="?([^";]+)"?/i.exec(disposition);
+      return {
+        success: true,
+        blob,
+        filename: match?.[1]?.trim() || undefined,
+      };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error' };
+    }
+  },
+
   async replaceProjectReport(
     projectId: string,
-    report: { reportUrl: string; reportPublicId?: string; reportFileName?: string },
+    report: { reportUrl: string; reportPublicId?: string; reportFileName?: string; sendEmail?: boolean; cycleId?: string | null },
   ): Promise<any> {
     try {
       const res = await fetchWithTimeout(`${API_BASE}/calibration/project/${projectId}/report`, {

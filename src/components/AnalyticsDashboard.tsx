@@ -45,7 +45,9 @@ import {
 } from "@phosphor-icons/react"
 import { RoseLoader } from "@/components/ui/loader"
 import { evaluateWidgetData, calculateGaugeValue } from "@/lib/analyticsEngine"
+import type { ReleasedReport } from "@/lib/released-reports"
 import { apiClient } from "@/lib/api"
+import { isCustomerRole } from "@/lib/permissions"
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, AreaChart, Area, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, ComposedChart, Label } from 'recharts'
 
 const COLORS = ['#5C090E', '#8F0D15', '#B5111B', '#C44149', '#D37076', '#334155', '#475569', '#64748B', '#94A3B8', '#CBD5E1'];
@@ -225,21 +227,57 @@ const getScoreCardTheme = (score: number) => {
   }
 }
 
-export function AnalyticsDashboard({ projectId }: { projectId: string }) {
-  const { projects, widgets, templates } = useAppStore()
+export function AnalyticsDashboard({
+  projectId,
+  report,
+}: {
+  projectId: string
+  report?: ReleasedReport | null
+}) {
+  const { projects, widgets, templates, currentUser } = useAppStore()
   const [hoveredRoseSlice, setHoveredRoseSlice] = React.useState<{ widgetId: string; name: string; value: number; percent: string; color: string; x: number; y: number } | null>(null)
   const [isLoadingDetails, setIsLoadingDetails] = React.useState(true)
+  const [overlay, setOverlay] = React.useState<{ rollup: any; data: any } | null>(null)
 
-  const project = projects.find(p => p.id === projectId)
+  const storedProject = projects.find(p => p.id === projectId)
+  const project = storedProject && overlay
+    ? { ...storedProject, rollup: overlay.rollup, data: overlay.data ?? storedProject.data, scoresReady: true }
+    : storedProject
 
-  // Always refresh + show loader when the selected project changes
+  // Refresh the selected report. A frozen report uses its saved scores, not the live project.
   React.useEffect(() => {
     if (!projectId) return
 
     let cancelled = false
     setIsLoadingDetails(true)
     const startedAt = Date.now()
+    const finish = () => {
+      const done = () => {
+        if (!cancelled) setIsLoadingDetails(false)
+      }
+      const elapsed = Date.now() - startedAt
+      if (elapsed < 350) window.setTimeout(done, 350 - elapsed)
+      else done()
+    }
 
+    if (report?.frozen && report.cycleId) {
+      setOverlay(null)
+      apiClient.getProjectCycle(projectId, report.cycleId)
+        .then((detail) => {
+          if (cancelled) return
+          setOverlay({
+            rollup: detail?.rollup ?? null,
+            data: detail?.data ?? {},
+          })
+        })
+        .catch(console.error)
+        .finally(finish)
+      return () => {
+        cancelled = true
+      }
+    }
+
+    setOverlay(null)
     apiClient.getProject(projectId)
       .then((fresh) => {
         if (cancelled || !fresh) return
@@ -254,23 +292,12 @@ export function AnalyticsDashboard({ projectId }: { projectId: string }) {
         }))
       })
       .catch(console.error)
-      .finally(() => {
-        const finish = () => {
-          if (!cancelled) setIsLoadingDetails(false)
-        }
-        // Keep loader visible briefly so project switches always feel intentional
-        const elapsed = Date.now() - startedAt
-        if (elapsed < 350) {
-          window.setTimeout(finish, 350 - elapsed)
-        } else {
-          finish()
-        }
-      })
+      .finally(finish)
 
     return () => {
       cancelled = true
     }
-  }, [projectId])
+  }, [projectId, report?.cycleId, report?.frozen])
 
   // Standard category section ordering (stable across renders; must stay above any early return)
   const CATEGORY_ORDER = [
@@ -417,12 +444,25 @@ export function AnalyticsDashboard({ projectId }: { projectId: string }) {
         className="bg-surface rounded-2xl border border-border min-h-[420px] flex flex-col items-center justify-center gap-3 shadow-sm animate-in fade-in duration-200"
       >
         <RoseLoader size="md" />
-        <p className="text-sm font-semibold text-slate-600">Updating dashboard for selected project...</p>
+        <p className="text-sm font-semibold text-slate-600">
+          {report ? `Updating dashboard for ${report.label}...` : "Updating dashboard for selected project..."}
+        </p>
       </div>
     )
   }
 
   if (!project) return <div className="p-8">Project not found</div>
+
+  if (!report && isCustomerRole(currentUser?.role) && (project as any).scoresReady === false) {
+    return (
+      <div className="p-8 max-w-xl mx-auto text-center space-y-2">
+        <h3 className="text-base font-bold text-slate-900">Scores pending</h3>
+        <p className="text-sm text-slate-600">
+          Scores will appear here once your questionnaire is submitted and Rose Associates has completed the data sync for this project.
+        </p>
+      </div>
+    )
+  }
 
   const getWidgetTheme = (title: string) => {
     const lower = title.toLowerCase();

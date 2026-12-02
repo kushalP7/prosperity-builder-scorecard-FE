@@ -11,9 +11,9 @@ import {
   PencilSimpleIcon,
   TrashIcon,
   PowerIcon,
-  ClockIcon,
   WarningCircleIcon,
   EnvelopeSimpleIcon,
+  FolderOpenIcon,
   XIcon
 } from "@phosphor-icons/react"
 import { Button } from "@/components/ui/button"
@@ -22,6 +22,8 @@ import { Dropdown } from "@/components/ui/dropdown"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import { apiClient } from "@/lib/api"
+import { isCustomerRole } from "@/lib/permissions"
+import { useRouter } from "@/lib/router-compat"
 import { useAppStore } from "@/store"
 import { DataTable } from "@/components/ui/data-table"
 import { ColumnDef, SortingState } from "@tanstack/react-table"
@@ -94,7 +96,7 @@ const ROLE_OPTIONS: BrandRedSelectOption[] = [
   { value: "super_admin", label: "Super Admin" },
   { value: "project_lead", label: "Project Lead" },
   { value: "assessment_specialist", label: "Assessment Specialist" },
-  { value: "customer", label: "Customer" },
+  { value: "customer", label: "Client" },
 ];
 
 const SUBSCRIPTION_STATUS_OPTIONS: BrandRedSelectOption[] = [
@@ -131,8 +133,10 @@ function mapApiUser(u: any): UserData {
 
 export default function UsersPage() {
   const { currentUser } = useAppStore();
+  const router = useRouter();
   const [users, setUsers] = React.useState<UserData[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = React.useState<boolean>(true);
+  const [openingRelatedProject, setOpeningRelatedProject] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = React.useState<string>("");
   const [selectedRole, setSelectedRole] = React.useState<string>("all");
@@ -234,6 +238,33 @@ export default function UsersPage() {
     setActionMenuPos(null);
   }, []);
 
+  const openRelatedProject = React.useCallback(async (user: UserData) => {
+    if (openingRelatedProject) return;
+    setOpeningRelatedProject(true);
+    try {
+      const result = await apiClient.getProjects({
+        customerUserId: user.id,
+        page: 1,
+        limit: 1,
+      });
+      const list = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.data)
+          ? result.data
+          : [];
+      const project = list[0];
+      if (!project?.id) {
+        toast.error("No related project found for this client.");
+        return;
+      }
+      router.push(`/projects/${project.id}`);
+    } catch {
+      toast.error("Could not open the related project.");
+    } finally {
+      setOpeningRelatedProject(false);
+    }
+  }, [openingRelatedProject, router]);
+
   const openActionMenu = React.useCallback((userId: string) => {
     if (activeMenuUserId === userId) {
       closeActionMenu();
@@ -245,7 +276,7 @@ export default function UsersPage() {
       return;
     }
     const rect = btn.getBoundingClientRect();
-    const menuHeight = 260;
+    const menuHeight = 300;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUp = spaceBelow < menuHeight + 12;
     setActionMenuPos({
@@ -336,7 +367,7 @@ export default function UsersPage() {
     if (res.success) {
       await fetchUsers();
       setIsAddUserOpen(false);
-      toast.success(`User ${formName.trim()} created successfully with Argon2 hashing!`);
+      toast.success(`User ${formName.trim()} created successfully!`);
     } else {
       toast.error(res.message || "Failed to create user");
     }
@@ -432,7 +463,7 @@ export default function UsersPage() {
       default:
         return (
           <span className="px-2.5 py-0.5 rounded-xl text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200 inline-block w-fit">
-            Customer
+            Client
           </span>
         );
     }
@@ -619,16 +650,47 @@ export default function UsersPage() {
             <div className="px-3 py-2 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider border-b border-slate-100 mb-1">
               User Actions:
             </div>
-            <button
-              onClick={() => {
-                setProfileDrawerUser(activeMenuUser);
-                closeActionMenu();
-              }}
-              className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
-            >
-              <EyeIcon weight="duotone" className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>View Activity Drawer</span>
-            </button>
+            {isCustomerRole(activeMenuUser.role) ? (
+              <>
+                <button
+                  onClick={() => {
+                    setProfileDrawerUser(activeMenuUser);
+                    closeActionMenu();
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <EyeIcon weight="duotone" className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>View Client Profile</span>
+                </button>
+                <button
+                  onClick={() => {
+                    closeActionMenu();
+                    void openRelatedProject(activeMenuUser);
+                  }}
+                  disabled={openingRelatedProject}
+                  className={cn(
+                    "w-full text-left px-3 py-2 text-xs font-semibold rounded-xl flex items-center gap-2.5 transition-colors",
+                    openingRelatedProject
+                      ? "text-slate-300 cursor-not-allowed"
+                      : "text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer",
+                  )}
+                >
+                  <FolderOpenIcon weight="duotone" className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{openingRelatedProject ? "Opening project…" : "View Related Project"}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => {
+                  setProfileDrawerUser(activeMenuUser);
+                  closeActionMenu();
+                }}
+                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <EyeIcon weight="duotone" className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>View Profile Details</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 handleOpenEditUser(activeMenuUser);
@@ -760,7 +822,7 @@ export default function UsersPage() {
                 { value: "super_admin", label: "Super Admins" },
                 { value: "project_lead", label: "Project Leads" },
                 { value: "assessment_specialist", label: "Specialists" },
-                { value: "customer", label: "Customers" },
+                { value: "customer", label: "Clients" },
               ]}
             />
 
@@ -996,9 +1058,9 @@ export default function UsersPage() {
                 <WarningCircleIcon weight="duotone" className="w-5 h-5 text-rose-600" />
               </div>
               <div>
-                <h4 className="text-xs font-bold">Warning: Permanent Deletion</h4>
+                <h4 className="text-xs font-bold">Delete this user?</h4>
                 <p className="text-[11px] text-rose-700 mt-0.5 leading-snug">
-                  Are you sure you want to delete user <strong className="font-extrabold">{deletingUser.name}</strong> ({deletingUser.email})? This action cannot be undone.
+                  <strong className="font-extrabold">{deletingUser.name}</strong> ({deletingUser.email}) will lose access to the portal.
                 </p>
               </div>
             </div>
@@ -1022,26 +1084,25 @@ export default function UsersPage() {
         </Modal>
       )}
 
-      {/* DRAWER: User Profile & Activity Slide-Over Panel */}
+      {/* DRAWER: Profile Details Slide-Over Panel */}
       {profileDrawerUser && (
         <div className="fixed inset-0 z-50 overflow-hidden">
-          {/* Backdrop */}
           <div
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
             onClick={() => setProfileDrawerUser(null)}
           />
 
-          {/* Slide-over Drawer Panel */}
           <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
             <div className="w-screen max-w-md bg-white shadow-2xl border-l border-slate-200 animate-in slide-in-from-right duration-300 flex flex-col justify-between">
-
-              {/* Drawer Header */}
               <div className="p-4 sm:p-5 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="w-10 h-10 rounded-2xl bg-slate-100 border border-slate-200/80 text-slate-500 flex items-center justify-center shadow-2xs">
                     <UserIcon weight="duotone" className="w-5 h-5 text-slate-500" />
                   </div>
                   <div>
+                    <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                      {isCustomerRole(profileDrawerUser.role) ? "Client Profile" : "Profile Details"}
+                    </p>
                     <h3 className="text-base font-extrabold text-slate-900 leading-tight">{profileDrawerUser.name}</h3>
                     <p className="text-xs text-slate-500 font-medium">{profileDrawerUser.email}</p>
                   </div>
@@ -1056,64 +1117,48 @@ export default function UsersPage() {
                 </Button>
               </div>
 
-              {/* Drawer Content */}
               <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1 text-left">
-                {/* Account Summary Banner (LIGHT SLATE GRAY THEME matching Payment System Policy) */}
                 <div className="p-4 bg-slate-50/90 border border-slate-200/90 rounded-2xl space-y-3 shadow-2xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">Account Overview</span>
                     <div className="flex items-center gap-1.5">
                       {renderRoleBadge(profileDrawerUser.role)}
-                      {renderSubscriptionBadge(profileDrawerUser.subscriptionStatus)}
+                      {isCustomerRole(profileDrawerUser.role) && renderSubscriptionBadge(profileDrawerUser.subscriptionStatus)}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5 text-xs pt-1">
                     <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-2xs space-y-0.5">
-                      <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">Department</span>
-                      <span className="font-black text-slate-900 text-xs">{profileDrawerUser.department}</span>
+                      <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">
+                        {isCustomerRole(profileDrawerUser.role) ? "Status" : "Department"}
+                      </span>
+                      <span className="font-black text-slate-900 text-xs">
+                        {isCustomerRole(profileDrawerUser.role)
+                          ? profileDrawerUser.status === "suspended"
+                            ? "Blocked"
+                            : profileDrawerUser.status === "pending"
+                              ? "Pending"
+                              : "Active"
+                          : profileDrawerUser.department}
+                      </span>
                     </div>
                     <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-2xs space-y-0.5">
-                      <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">Assigned Projects</span>
-                      <span className="font-black text-[#B5111B] text-xs">{profileDrawerUser.assignedProjectsCount} Active</span>
+                      <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">
+                        {isCustomerRole(profileDrawerUser.role) ? "Last Active" : "Assigned Projects"}
+                      </span>
+                      <span className="font-black text-[#B5111B] text-xs">
+                        {isCustomerRole(profileDrawerUser.role)
+                          ? profileDrawerUser.lastActive
+                          : `${profileDrawerUser.assignedProjectsCount} Active`}
+                      </span>
                     </div>
                   </div>
-                </div>
-
-                {/* Account Activity Timeline */}
-                <div className="space-y-3">
-                  <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                    <ClockIcon weight="duotone" className="w-3.5 h-3.5 text-slate-500" /> Recent Security & Audit Logs
-                  </h4>
-
-                  <div className="space-y-2 border-l-2 border-slate-200 ml-2 pl-4 py-1">
-                    <div className="relative group">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-white" />
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                        <div className="text-xs font-bold text-slate-900">LoggedIn to Rose Analytics</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">IP: 192.168.1.104 • {profileDrawerUser.lastActive}</div>
-                      </div>
-                    </div>
-
-                    <div className="relative group">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-blue-500 ring-4 ring-white" />
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                        <div className="text-xs font-bold text-slate-900">Modified Section Metrics</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">Updated Westside Transit Hub 2026</div>
-                      </div>
-                    </div>
-
-                    <div className="relative group">
-                      <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-purple-500 ring-4 ring-white" />
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                        <div className="text-xs font-bold text-slate-900">Account Created</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">Registered on {profileDrawerUser.createdAt}</div>
-                      </div>
-                    </div>
+                  <div className="p-2.5 bg-white rounded-xl border border-slate-200/90 shadow-2xs space-y-0.5">
+                    <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">Account Created</span>
+                    <span className="font-black text-slate-900 text-xs">{profileDrawerUser.createdAt}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Drawer Footer */}
               <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
                 <span className="text-xs text-slate-500 font-medium">User ID: {profileDrawerUser.id}</span>
                 <Button
@@ -1123,7 +1168,6 @@ export default function UsersPage() {
                   Close Profile
                 </Button>
               </div>
-
             </div>
           </div>
         </div>

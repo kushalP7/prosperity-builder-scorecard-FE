@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useParams } from "@/lib/router-compat"
+import { useParams, useSearchParams } from "@/lib/router-compat"
 import { useAppStore } from "@/store"
 import {
   TableIcon,
@@ -466,11 +466,42 @@ const SECTION_CATEGORY_ORDER: Record<string, string[]> = {
 export default function ProjectDataPage() {
   const routeParams = useParams<{ id: string }>()
   const id = routeParams.id || ""
+  const cycleId = useSearchParams().get("cycle")
+  const [pastCycle, setPastCycle] = React.useState<any>(null)
+  const [pastLoading, setPastLoading] = React.useState(Boolean(cycleId))
+
+  React.useEffect(() => {
+    if (!id || !cycleId) {
+      setPastCycle(null)
+      setPastLoading(false)
+      return
+    }
+    let cancelled = false
+    setPastLoading(true)
+    apiClient.getProjectCycle(id, cycleId).then((cycle) => {
+      if (!cancelled) setPastCycle(cycle)
+    }).finally(() => {
+      if (!cancelled) setPastLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [id, cycleId])
   const { projects, updateProjectData, currentUser } = useAppStore()
   const isCustomer = isCustomerRole(currentUser?.role)
-  const canEditData = hasPermission(currentUser?.role, "edit_project_data")
-
-  const project = projects.find(p => p.id === id)
+  const viewingReleased = Boolean(pastCycle?.readOnly)
+  const canEditData = hasPermission(currentUser?.role, "edit_project_data") && !viewingReleased
+  const sourceProject = projects.find(p => p.id === id)
+  const project = React.useMemo(() => {
+    if (!sourceProject || !viewingReleased) return sourceProject
+    return {
+      ...sourceProject,
+      data: pastCycle?.data || {},
+      rollup: pastCycle?.rollup || null,
+      status: pastCycle?.status || sourceProject.status,
+      scoresReady: true,
+    }
+  }, [sourceProject, viewingReleased, pastCycle])
   const [selectedSectionId, setSelectedSectionId] = React.useState<string | null>(null)
   const [viewMode, setViewMode] = React.useState<'summary' | 'detailed'>('summary')
   const [collapsedCategories, setCollapsedCategories] = React.useState<Record<string, boolean>>({})
@@ -773,10 +804,31 @@ export default function ProjectDataPage() {
     setCollapsedCategories(newCollapsedMap);
   }
 
+  if (cycleId && pastLoading) {
+    return (
+      <div className="flex items-center justify-center p-16">
+        <Spinner className="w-8 h-8 text-[#B5111B]" />
+      </div>
+    )
+  }
+
+  if (cycleId && !pastCycle) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
+        This report could not be loaded.
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col h-full bg-transparent overflow-hidden">
       {/* Main Data Entry Area */}
       <div className="flex-1 flex flex-col min-h-0 bg-transparent space-y-3">
+        {viewingReleased && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+            This report is released. The scorecard below is the saved snapshot and cannot be edited.
+          </div>
+        )}
         {assignedSections.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-muted-foreground p-12 text-center space-y-4 bg-background rounded-xl border border-border shadow-sm">
             <TableIcon weight="duotone" className="h-12 w-12 opacity-20" />
@@ -845,7 +897,7 @@ export default function ProjectDataPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {!isCustomer && (
+                  {!isCustomer && !viewingReleased && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -941,6 +993,13 @@ export default function ProjectDataPage() {
                                       sectionLabel.toLowerCase().includes(String(cs.categoryLabel || "").toLowerCase()) ||
                                       String(cs.categoryLabel || "").toLowerCase().includes(sectionLabel.toLowerCase())
                                     )
+                                    if ((project as any).scoresReady === false) {
+                                      return (
+                                        <span className="text-xs font-bold bg-white/20 px-2.5 py-1 rounded-lg">
+                                          Score pending
+                                        </span>
+                                      )
+                                    }
                                     const score = rollupCat?.scoreTenScale
                                     return typeof score === "number" && Number.isFinite(score) ? (
                                       <span className="text-xs font-bold bg-white/20 px-2.5 py-1 rounded-lg">
@@ -1320,7 +1379,9 @@ export default function ProjectDataPage() {
                                           const targetId = rule.targetColumnId;
                                           let isTarget = false;
                                           if (!targetId || targetId === '__value__' || targetId.toLowerCase() === 'value') {
-                                            isTarget = isValueColumn(targetCol.name);
+                                            isTarget = !targetId && node?.scoringType === 'boolean'
+                                              ? isYnColumn(targetCol.name)
+                                              : isValueColumn(targetCol.name);
                                           } else if (targetId === '__yn__' || isYnColumn(targetId)) {
                                             isTarget = isYnColumn(targetCol.name);
                                           } else {
@@ -1348,19 +1409,8 @@ export default function ProjectDataPage() {
                                         const numVal = Number(sourceVal);
                                         const isNum = !isNaN(numVal);
 
-                                        let compVal = numVal;
-                                        if (isNum) {
-                                          const isPct = (node?.unit && String(node.unit).includes('%')) ||
-                                                        (node?.label && (node.label.includes('%') || /rate|percent|absent|poverty|employed|cost burdened/i.test(node.label)));
-                                          const condRef = Array.isArray(condValue)
-                                            ? Math.max(Math.abs(Number(condValue[0])), Math.abs(Number(condValue[1])))
-                                            : Math.abs(Number(condValue));
-                                          if (isPct && condRef > 1 && Math.abs(numVal) > 0 && Math.abs(numVal) <= 1) {
-                                            compVal = numVal * 100;
-                                          } else if (isPct && condRef > 0 && condRef <= 1 && Math.abs(numVal) > 1) {
-                                            compVal = numVal / 100;
-                                          }
-                                        }
+                                        // Inputs and thresholds both use the same 0-100 percentage scale (matches backend ScorecardCalcService)
+                                        const compVal = numVal;
 
                                         switch (rule.operator) {
                                           case 'equals':
@@ -1449,15 +1499,15 @@ export default function ProjectDataPage() {
                                       const ynSafeName = (ynCol.name || '').replace(/[^a-zA-Z0-9_]/g, '_');
                                       rowContext[ynSafeName] = ynVal;
                                     }
+                                    const effectiveVal = isBooleanMode ? (hasYn ? ynVal : numVal) : (hasVal ? numVal : ynVal);
+                                    rowContext['Value'] = effectiveVal;
+                                    rowContext['value'] = effectiveVal;
                                     if (valueCol) {
                                       const valSafeName = (valueCol.name || '').replace(/[^a-zA-Z0-9_]/g, '_');
-                                      const effectiveVal = isBooleanMode ? ynVal : numVal;
                                       rowContext[valSafeName] = effectiveVal;
-                                      rowContext['Value'] = effectiveVal;
-                                      rowContext['value'] = effectiveVal;
                                     }
 
-                                    const evaluateFormula = (expr: string | undefined) => {
+                                    const evaluateFormula = (expr: string | undefined, clampMax?: number) => {
                                       if (!expr) return '-';
                                       // If formula relies on Y/N or Value, and neither has a value, return '-'
                                       if ((expr.includes('Y_1__N_0_') || expr.includes('Value')) && !hasYn && !hasVal) {
@@ -1478,14 +1528,19 @@ export default function ProjectDataPage() {
                                           ...Object.values(rowContext),
                                         ];
                                         const fn = new Function(...keys, `return Number(${cleanExpr});`);
-                                        const result = fn(...values);
-                                        return isNaN(result) || !isFinite(result) ? '-' : Number(result.toFixed(2));
+                                        let result = fn(...values);
+                                        if (isNaN(result) || !isFinite(result)) return '-';
+                                        if (typeof clampMax === 'number' && clampMax > 0) {
+                                          result = Math.min(clampMax, Math.max(0, result));
+                                        }
+                                        return Number(result.toFixed(2));
                                       } catch (e) {
                                         return 'Err';
                                       }
                                     }
 
                                     const handleBaseChange = (val: string) => {
+                                      if (!canEditData) return
                                       let finalVal: number | null = null;
                                       if (val !== '' && val !== null && val !== undefined) {
                                         const num = Number(val);
@@ -1581,7 +1636,7 @@ export default function ProjectDataPage() {
                                           }
 
                                           const handleChange = (field: 'value' | 'scoreValue', val: any) => {
-                                            if (isLocked) return;
+                                            if (!canEditData || isLocked) return;
                                             let finalVal = val;
                                             if (field === 'value' && col.type === 'number') {
                                               if (val === '' || val === null || val === undefined) {
@@ -1728,7 +1783,10 @@ export default function ProjectDataPage() {
                                                 />
                                               ) : (
                                                 <span className={cn("font-bold px-2 py-1", isClientTotalScore ? "text-[#B5111B]" : "text-primary")}>
-                                                  {evaluateFormula((isClientTotalScore && (rowNode as any)?.formula?.trim()) ? (rowNode as any).formula.trim() : col.formulaExpression)}
+                                                  {evaluateFormula(
+                                                    (isClientTotalScore && (rowNode as any)?.formula?.trim()) ? (rowNode as any).formula.trim() : col.formulaExpression,
+                                                    isClientTotalScore ? rowContext['Highest_Score'] : undefined,
+                                                  )}
                                                 </span>
                                               )}
                                             </td>

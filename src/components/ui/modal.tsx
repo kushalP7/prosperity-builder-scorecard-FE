@@ -36,7 +36,7 @@ export function Modal({ isOpen, onClose, title, children, className }: ModalProp
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div 
         className="fixed inset-0 bg-black/50 transition-opacity" 
         onClick={onClose} 
@@ -47,16 +47,16 @@ export function Modal({ isOpen, onClose, title, children, className }: ModalProp
         role="dialog"
         aria-modal="true"
         className={cn(
-          "relative z-50 grid w-full max-w-xl gap-4 bg-background border border-border p-6 shadow-2xl rounded-2xl duration-200",
+          "relative z-50 grid w-full min-w-0 max-w-xl grid-cols-1 gap-4 overflow-hidden bg-background border border-border p-6 shadow-2xl rounded-2xl duration-200",
           "animate-in fade-in-90 zoom-in-95",
           className
         )}
       >
-        <div className="flex flex-col space-y-1.5 text-center sm:text-left">
+        <div className="flex min-w-0 flex-col space-y-1.5 pr-6 text-center sm:text-left">
           <h2 className="text-lg font-semibold leading-none tracking-tight">{title}</h2>
         </div>
         
-        <div className="py-4">
+        <div className="min-w-0 py-4">
           {children}
         </div>
         

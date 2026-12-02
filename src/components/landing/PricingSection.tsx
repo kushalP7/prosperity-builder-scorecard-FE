@@ -4,14 +4,27 @@ import { Link } from "@/lib/router-compat"
 import { CheckIcon } from "@phosphor-icons/react"
 
 export function PricingSection() {
-  const plans = [
+  const plans: Array<{
+    id: string
+    name: string
+    subtitle: string
+    price: string
+    cents: string
+    billingNote: string
+    description: string
+    features: string[]
+    ctaText: string
+    ctaHref: string
+    featured: boolean
+    badge?: string
+  }> = [
     {
       id: "scorecard-only",
       name: "Scorecard Only",
       subtitle: "1x Report",
       price: "$15,000",
       cents: ".00",
-      billingNote: "One-time comprehensive assessment",
+      billingNote: "Paid in two installments of $7,500: on order and on report delivery",
       description:
         "A full standalone diagnostic audit, baseline evaluation, and certified executive PDF report delivery for municipal and project leaders.",
       features: [
@@ -29,14 +42,14 @@ export function PricingSection() {
     {
       id: "scorecard-subscription",
       name: "Scorecard Subscription",
-      subtitle: "2 or 5-Yr Update × 3",
-      price: "$36,000",
+      subtitle: "Subsequent Reports • Up to 3 Updates",
+      price: "$12,000",
       cents: ".00",
-      billingNote: "$12,000.00 each update • 3 scheduled cycles",
+      billingNote: "Per update • available after your initial report is ordered • one invoice each",
       description:
-        "Structured multi-year milestone evaluation providing 3 periodic update reports across a 2-year or 5-year community planning horizon.",
+        "Update your scorecard whenever you choose: up to 3 update reports per initial report. Each update you order triggers a single $12,000 invoice.",
       features: [
-        "3 milestone update scorecard reports ($45,000 standalone value)",
+        "Up to 3 update scorecard reports, ordered when you choose",
         "Initial virtual alignment call for each update cycle",
         "Recalibrated questionnaires tracking community shifts",
         "Presentation & consultation visit for each update milestone",
@@ -46,27 +59,27 @@ export function PricingSection() {
       ctaText: "Select Subscription Plan",
       ctaHref: "/checkout?package=subscription",
       featured: false,
-      badge: "Save $9,000",
     },
-    {
-      id: "combined",
-      name: "Combined Package",
-      subtitle: "(Scorecard Only + Scorecard Subscription)",
-      price: "$48,000",
-      cents: ".00",
-      billingNote: "Complete 4-report bundled lifecycle",
-      description:
-        "Our complete turnkey advisory partnership combining the initial baseline scorecard assessment with the full 3-cycle multi-year subscription program.",
-      features: [
-        "Covers all deliverable points included in Scorecard Only & Scorecard Subscription.",
-        "Full Baseline 1x Scorecard Report ($15,000 Value)",
-        "Full 3-Cycle Subscription Series ($36,000 Value • $45,000 Standalone Value)",
-      ],
-      ctaText: "Select Combined Package",
-      ctaHref: "/checkout?package=combined",
-      featured: true,
-      badge: "Best Value • Save $12,000",
-    },
+    // Combined package is retired for now (code kept, not offered).
+    // {
+    //   id: "combined",
+    //   name: "Combined Package",
+    //   subtitle: "(Scorecard Only + Scorecard Subscription)",
+    //   price: "$48,000",
+    //   cents: ".00",
+    //   billingNote: "Complete 4-report bundled lifecycle",
+    //   description:
+    //     "Our complete turnkey advisory partnership combining the initial baseline scorecard assessment with the full 3-cycle multi-year subscription program.",
+    //   features: [
+    //     "Covers all deliverable points included in Scorecard Only & Scorecard Subscription.",
+    //     "Full Baseline 1x Scorecard Report ($15,000 Value)",
+    //     "Full 3-Cycle Subscription Series ($36,000 Value • $45,000 Standalone Value)",
+    //   ],
+    //   ctaText: "Select Combined Package",
+    //   ctaHref: "/checkout?package=combined",
+    //   featured: true,
+    //   badge: "Best Value • Save $12,000",
+    // },
   ]
 
   return (
@@ -83,8 +96,8 @@ export function PricingSection() {
           </p>
         </div>
 
-        {/* 3 Pricing Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8 items-stretch pt-4">
+        {/* 2 Pricing Cards (Combined retired) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch pt-4 max-w-4xl mx-auto">
           {plans.map((plan) => {
             const isFeatured = plan.featured
 
@@ -128,21 +141,6 @@ export function PricingSection() {
                             <span className="text-slate-300">•</span>
                             <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full text-[11px]">
                               Save $12,000.00
-                            </span>
-                          </div>
-                        </>
-                      ) : plan.id === "scorecard-subscription" ? (
-                        <>
-                          <p className="text-xs font-semibold text-[#B5111B]">
-                            {plan.subtitle}
-                          </p>
-                          <div className="mt-1 flex items-center gap-1.5 text-xs">
-                            <span className="text-slate-400 line-through font-medium">
-                              $45,000 Standalone Value
-                            </span>
-                            <span className="text-slate-300">•</span>
-                            <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full text-[11px]">
-                              Save $9,000.00
                             </span>
                           </div>
                         </>

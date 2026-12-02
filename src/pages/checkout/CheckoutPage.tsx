@@ -29,19 +29,28 @@ type PackageRow = {
   description: string
   amount: number
   currency: string
+  installments?: Array<{
+    sequence: number
+    amount: number
+    dueEvent: "on_order" | "on_delivery"
+    label: string
+  }>
 }
+
+type UpdateProject = Awaited<ReturnType<typeof apiClient.getUpdateEligibility>>[number]
 
 const PACKAGE_QUERY_MAP: Record<string, PackageType> = {
   "scorecard-only": "scorecard_only",
   scorecard_only: "scorecard_only",
   subscription: "subscription",
   "scorecard-subscription": "subscription",
-  combined: "combined",
+  // Combined package is retired for now (code kept, not offered).
+  // combined: "combined",
 }
 
 const STEPS = [
   { id: "details", label: "Details" },
-  { id: "done", label: "Invoice sent" },
+  { id: "done", label: "Order sent" },
 ] as const
 
 function money(n: number) {
@@ -67,12 +76,18 @@ export default function CheckoutPage() {
   const initialPkg =
     PACKAGE_QUERY_MAP[String(searchParams.get("package") || "").toLowerCase()] || "scorecard_only"
   const resumeOrderId = String(searchParams.get("orderId") || searchParams.get("pay") || "").trim()
-  // Renew / additional-package checkout must not bounce active subscribers away
-  const isRenewFlow = String(searchParams.get("renew") || "").trim() === "1"
+  // Renew / additional-package checkout must not bounce active subscribers away.
+  // Ordering an update (subscription) always happens from an already-active account.
+  const isRenewFlow =
+    String(searchParams.get("renew") || "").trim() === "1" || initialPkg === "subscription"
 
   const [packageType, setPackageType] = React.useState<PackageType>(initialPkg)
   const [customerName, setCustomerName] = React.useState(currentUser?.name || "")
   const [organization, setOrganization] = React.useState("")
+  const [updateProjects, setUpdateProjects] = React.useState<UpdateProject[]>([])
+  const [updateProjectId, setUpdateProjectId] = React.useState(
+    String(searchParams.get("projectId") || "").trim(),
+  )
 
   watchOrderIdRef.current = String(order?.id || resumeOrderId || "").trim()
 
@@ -135,8 +150,9 @@ export default function CheckoutPage() {
               return prev
             })
             const st = String(latest.status || "").toLowerCase()
-            orderPaid = st === "paid"
-            orderPending = st === "pending" || st === "failed"
+            // First installment recorded (order still "pending") already unlocks access.
+            orderPaid = st === "paid" || (st === "pending" && Number(latest.amountPaid || 0) > 0)
+            orderPending = (st === "pending" || st === "failed") && !orderPaid
           }
         }
 
@@ -214,6 +230,24 @@ export default function CheckoutPage() {
     }
   }, [isAuthenticated])
 
+  // Projects the customer can order an update for (initial report ordered, max 3 updates each).
+  React.useEffect(() => {
+    if (!isAuthenticated || isStaffRole(currentUser?.role)) return
+    let cancelled = false
+    ;(async () => {
+      const rows = await apiClient.getUpdateEligibility()
+      if (cancelled) return
+      setUpdateProjects(rows)
+      setUpdateProjectId((prev) => {
+        if (prev && rows.some((r) => r.projectId === prev && r.updatesRemaining > 0)) return prev
+        return rows.find((r) => r.updatesRemaining > 0)?.projectId || ""
+      })
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [isAuthenticated, currentUser?.role])
+
   React.useEffect(() => {
     setPackageType(initialPkg)
   }, [initialPkg])
@@ -236,9 +270,13 @@ export default function CheckoutPage() {
         goToProfilePaid("This order is already paid.")
         return
       }
+      if (status === "pending" && Number(existing.amountPaid || 0) > 0) {
+        goToProfilePaid("Your first payment is recorded.")
+        return
+      }
       if (status === "pending" || status === "failed") {
         setStep("done")
-        toast.info("Your invoice is pending. Access unlocks after Rose Associates records payment.")
+        toast.info("Your order is pending. Access unlocks after Rose Associates records payment.")
         return
       }
       toast.error("This order cannot be resumed.")
@@ -250,6 +288,10 @@ export default function CheckoutPage() {
   }, [resumeOrderId, loading, isAuthenticated, goToProfilePaid])
 
   const selected = packages.find((p) => p.packageType === packageType) || packages[0]
+  const isUpdate = selected?.packageType === "subscription"
+  const availableUpdateProjects = updateProjects.filter((p) => p.updatesRemaining > 0)
+  const installmentList = selected?.installments || []
+  const splitInstallments = installmentList.length > 1
 
   const requestInvoice = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -261,22 +303,31 @@ export default function CheckoutPage() {
       toast.error("Name is required.")
       return
     }
+    if (selected.packageType === "combined") {
+      toast.error("This package is no longer available.")
+      return
+    }
+    if (isUpdate && !updateProjectId) {
+      toast.error("Choose the project you want to order an update for.")
+      return
+    }
     setSubmitting(true)
 
     const result = await apiClient.createOrder({
       packageType: selected.packageType,
       customerName: customerName.trim(),
-      organization: organization.trim() || undefined,
+      organization: isUpdate ? undefined : organization.trim() || undefined,
+      parentProjectId: isUpdate ? updateProjectId : undefined,
       checkoutMethod: "invoice",
     })
     setSubmitting(false)
     if (!result.success || !result.data) {
-      toast.error(result.message || "Could not create invoice order.")
+      toast.error(result.message || "Could not submit your order request.")
       return
     }
     setOrder(result.data)
     setStep("done")
-    toast.success(result.message || "Invoice emailed. Your order is pending until payment is recorded.")
+    toast.success(result.message || "Your order request was sent successfully.")
   }
 
   if (!isAuthenticated || !currentUser) {
@@ -349,12 +400,15 @@ export default function CheckoutPage() {
               )}
             </div>
             <h1 className="text-xl font-black text-slate-900">
-              {invoicePending ? "Invoice sent - awaiting payment" : "Payment received"}
+              {invoicePending ? "Order request sent successfully" : "Payment received"}
             </h1>
             {invoicePending && (
               <p className="text-sm text-slate-600 leading-relaxed">
-                A PDF invoice was emailed to <span className="font-semibold text-slate-800">{currentUser.email}</span>.
-                Make checks payable to Rose Associates. Your package unlocks once payment is recorded.
+                Your order request has been received and our team will review it. Once your{" "}
+                {(order.installments?.length || 0) > 1 ? "first installment is" : "payment is"} recorded,
+                we will email an order confirmation with your invoice to{" "}
+                <span className="font-semibold text-slate-800">{currentUser.email}</span> and unlock your
+                package.
               </p>
             )}
             <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm space-y-1.5">
@@ -379,6 +433,15 @@ export default function CheckoutPage() {
                   ${money(order.amountDue)}
                 </span>
               </div>
+              {(order.installments?.length || 0) > 1 &&
+                order.installments.map((i: any) => (
+                  <div key={i.sequence} className="flex justify-between gap-3 text-xs">
+                    <span className="text-slate-500 font-semibold">
+                      {i.label} · {i.dueLabel}
+                    </span>
+                    <span className="font-bold text-slate-700">${money(i.amount)}</span>
+                  </div>
+                ))}
             </div>
             <div className="flex pt-1">
               <Link
@@ -397,10 +460,10 @@ export default function CheckoutPage() {
                   Choose your package
                 </h1>
                 <p className="text-sm text-slate-500 mt-1">
-                  Invoice / mail check only - a PDF invoice is emailed after you confirm.
+                  Invoice / mail check only - our team reviews your order request after you submit it.
                 </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {packages.map((pkg) => {
                   const active = pkg.packageType === packageType
                   return (
@@ -423,6 +486,13 @@ export default function CheckoutPage() {
                       <div className="text-sm font-extrabold text-slate-900 pr-6">{pkg.name}</div>
                       <div className="text-xl font-black text-[#B5111B] mt-1.5">
                         ${money(pkg.amount)}
+                        <span className="ml-1.5 text-[11px] font-bold text-slate-500">
+                          {(pkg.installments?.length || 0) > 1
+                            ? `in ${pkg.installments!.length} installments of $${money(pkg.installments![0].amount)}`
+                            : pkg.packageType === "subscription"
+                              ? "per update"
+                              : ""}
+                        </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-2 leading-snug">{pkg.description}</p>
                     </button>
@@ -454,13 +524,44 @@ export default function CheckoutPage() {
                       className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm font-medium text-slate-600 cursor-not-allowed"
                     />
                   </div>
-                  <Field
-                    label="Project name"
-                    value={organization}
-                    onChange={setOrganization}
-                    placeholder="e.g. Lee County Prosperity Scorecard (optional)"
-                    className="sm:col-span-2"
-                  />
+                  {isUpdate ? (
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label className="text-xs font-bold text-slate-700">Project to update *</label>
+                      {availableUpdateProjects.length === 0 ? (
+                        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5 leading-relaxed">
+                          {updateProjects.find((p) => p.blockedReason)?.blockedReason
+                            || "Updates are available after the current report is Released."}
+                        </p>
+                      ) : (
+                        <select
+                          required
+                          value={updateProjectId}
+                          onChange={(e) => setUpdateProjectId(e.target.value)}
+                          className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#B5111B]/30 focus:border-[#B5111B]"
+                        >
+                          {availableUpdateProjects.map((p) => (
+                            <option key={p.projectId} value={p.projectId}>
+                              {p.name} — Subsequent Report {p.nextUpdateNumber || p.updatesUsed + 1}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {availableUpdateProjects.length > 0 && (
+                        <p className="text-[11px] text-slate-400 font-medium">
+                          This checkout is the next update. The blank questionnaire opens when payment is recorded.
+                          Each initial report includes up to 3 updates, one ${money(selected?.amount || 0)} invoice each.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <Field
+                      label="Project name"
+                      value={organization}
+                      onChange={setOrganization}
+                      placeholder="e.g. Lee County Prosperity Scorecard (optional)"
+                      className="sm:col-span-2"
+                    />
+                  )}
                 </div>
 
                 <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5">
@@ -469,8 +570,9 @@ export default function CheckoutPage() {
                   </div>
                   <div className="text-xs text-slate-600 leading-relaxed">
                     <p className="font-bold text-slate-800 mb-0.5">How payment works</p>
-                    We email a PDF invoice for the selected package. Mail your check to Rose Associates.
-                    Portal access unlocks after payment is recorded.
+                    {splitInstallments
+                      ? "Submit your order request and our team will review it. Each installment is paid by invoice / mail check. When one is recorded, your order is confirmed and that installment's invoice is emailed to you. Your final report is released once the second installment is received."
+                      : "Submit your order request and our team will review it. Once payment is recorded, your order is confirmed and the invoice is emailed to you, and portal access unlocks at that time."}
                   </div>
                 </div>
 
@@ -480,16 +582,16 @@ export default function CheckoutPage() {
                   </p>
                   <Button
                     type="submit"
-                    disabled={submitting || !selected}
+                    disabled={submitting || !selected || (isUpdate && !updateProjectId)}
                     className="rounded-xl bg-[#B5111B] hover:bg-[#8F0D15] text-white font-bold h-11 px-6"
                   >
                     {submitting ? (
                       <>
                         <SpinnerGapIcon className="w-4 h-4 animate-spin mr-2" />
-                        Sending invoice…
+                        Submitting…
                       </>
                     ) : (
-                      "Request invoice"
+                      "Submit order request"
                     )}
                   </Button>
                 </div>
@@ -507,15 +609,39 @@ export default function CheckoutPage() {
                     <p className="text-xs text-slate-500 leading-relaxed">{selected?.description}</p>
                   </div>
                   <div className="border-t border-slate-100 pt-4 flex items-baseline justify-between gap-3">
-                    <span className="text-sm font-bold text-slate-600">Total due</span>
+                    <span className="text-sm font-bold text-slate-600">
+                      {splitInstallments ? "Order total" : "Total due"}
+                    </span>
                     <span className="text-2xl font-black text-[#B5111B] tabular-nums">
                       ${money(selected?.amount || order?.amountDue || 0)}
                     </span>
                   </div>
+                  {splitInstallments && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                      <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                        Payment schedule
+                      </p>
+                      {installmentList.map((i) => (
+                        <div key={i.sequence} className="flex items-start justify-between gap-3 text-xs">
+                          <div>
+                            <p className="font-bold text-slate-800">{i.label}</p>
+                            <p className="text-slate-500">
+                              {i.dueEvent === "on_order" ? "Due on order" : "Due on report delivery"}
+                            </p>
+                          </div>
+                          <span className="font-black text-slate-900 tabular-nums">${money(i.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <ul className="text-xs text-slate-500 space-y-2.5 leading-snug border-t border-slate-100 pt-4">
                     <li className="flex items-start gap-2">
                       <LockIcon weight="bold" className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
-                      <span>Invoice emailed as PDF - pay by mail check</span>
+                      <span>
+                        {splitInstallments
+                          ? "An invoice is emailed each time an installment is recorded"
+                          : "Invoice emailed once payment is recorded"}
+                      </span>
                     </li>
                     <li className="flex items-start gap-2">
                       <CheckCircleIcon weight="bold" className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
@@ -523,7 +649,11 @@ export default function CheckoutPage() {
                     </li>
                     <li className="flex items-start gap-2">
                       <ClockIcon weight="bold" className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
-                      <span>Projects unlock after payment is recorded</span>
+                      <span>
+                        {splitInstallments
+                          ? "Your project unlocks when the first installment is recorded"
+                          : "Projects unlock after payment is recorded"}
+                      </span>
                     </li>
                   </ul>
                 </div>

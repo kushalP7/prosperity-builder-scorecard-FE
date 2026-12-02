@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { useParams } from "@/lib/router-compat"
+import { useParams, useSearchParams } from "@/lib/router-compat"
 import { useAppStore } from "@/store"
 import { apiClient } from "@/lib/api"
 import { toast } from "@/components/ui/toast"
+import { downloadDetailedReportPdf, downloadInitialReportPdf } from "@/lib/initial-report-download"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -33,6 +34,9 @@ type PendingReport = {
 export default function ProjectCalibrationPage() {
   const routeParams = useParams<{ id: string }>()
   const id = routeParams.id || ""
+  const cycleId = useSearchParams().get("cycle")
+  const [pastCycle, setPastCycle] = React.useState<any>(null)
+  const [pastLoading, setPastLoading] = React.useState(Boolean(cycleId))
   const { projects, templates, widgets, fetchTemplates, fetchWidgets, currentUser } = useAppStore()
   const project = projects.find((p) => p.id === id)
   const isSuperAdmin = String(currentUser?.role || "").toLowerCase() === "super_admin"
@@ -43,7 +47,7 @@ export default function ProjectCalibrationPage() {
   const [isPublishModalOpen, setIsPublishModalOpen] = React.useState(false)
   const [isReplaceModalOpen, setIsReplaceModalOpen] = React.useState(false)
   const [uploadingReport, setUploadingReport] = React.useState(false)
-  const [replacingReport, setReplacingReport] = React.useState(false)
+  const [replacingReport, setReplacingReport] = React.useState<'save' | 'email' | null>(null)
   const [replaceReport, setReplaceReport] = React.useState<PendingReport | null>(null)
   const replaceFileRef = React.useRef<HTMLInputElement>(null)
   const [ingesting, setIngesting] = React.useState(false)
@@ -53,6 +57,8 @@ export default function ProjectCalibrationPage() {
   const [notes, setNotes] = React.useState<string>('')
   const [chartsCategory, setChartsCategory] = React.useState<string | null>(null)
   const [downloadingTopLow, setDownloadingTopLow] = React.useState(false)
+  const [downloadingInitial, setDownloadingInitial] = React.useState(false)
+  const [downloadingDetailed, setDownloadingDetailed] = React.useState(false)
 
   const loadAll = React.useCallback(async () => {
     if (!id) return
@@ -92,6 +98,24 @@ export default function ProjectCalibrationPage() {
       setLoading(false)
     }
   }, [id])
+
+  React.useEffect(() => {
+    if (!id || !cycleId) {
+      setPastCycle(null)
+      setPastLoading(false)
+      return
+    }
+    let cancelled = false
+    setPastLoading(true)
+    apiClient.getProjectCycle(id, cycleId).then((cycle) => {
+      if (!cancelled) setPastCycle(cycle)
+    }).finally(() => {
+      if (!cancelled) setPastLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [id, cycleId])
 
   React.useEffect(() => {
     loadAll()
@@ -236,7 +260,7 @@ export default function ProjectCalibrationPage() {
     setPublishing(true)
     try {
       await apiClient.publishScorecard(id)
-      toast.success('Published - initial scorecard PDF generated and emailed to the customer.')
+      toast.success('Scorecard published. The client will receive the final report once it is uploaded.')
       await loadAll()
       await refreshProjectInStore()
       setIsPublishModalOpen(false)
@@ -247,26 +271,41 @@ export default function ProjectCalibrationPage() {
     }
   }
 
-  const executeReplaceReport = async () => {
+  const executeReplaceReport = async (sendEmail: boolean) => {
     if (!replaceReport?.reportUrl) {
       toast.error('Upload a PDF for the detailed report')
       return
     }
-    setReplacingReport(true)
+    setReplacingReport(sendEmail ? 'email' : 'save')
     try {
-      await apiClient.replaceProjectReport(id, replaceReport)
-      toast.success(
-        project?.certifiedReportUrl
-          ? 'Detailed report replaced and emailed to the customer.'
-          : 'Detailed report uploaded and emailed to the customer.',
-      )
+      const releasedCycleId = pastCycle?.readOnly ? cycleId : null
+      const result = await apiClient.replaceProjectReport(id, {
+        ...replaceReport,
+        sendEmail,
+        cycleId: releasedCycleId,
+      })
+      const hadDetailed = releasedCycleId
+        ? Boolean(pastCycle?.certifiedReportUrl)
+        : Boolean(project?.certifiedReportUrl)
+      const saved = hadDetailed ? 'Detailed report replaced.' : 'Detailed report saved.'
+      if (!sendEmail) {
+        toast.success(`${saved} The client was not emailed.`)
+      } else if (result?.emailStatus?.sent) {
+        toast.success(`${saved} Emailed to ${result.emailStatus.to}.`)
+      } else {
+        toast.warning(`${saved} The client email was NOT sent. ${result?.emailStatus?.reason || ''}`.trim())
+      }
+      if (releasedCycleId) {
+        const freshCycle = await apiClient.getProjectCycle(id, releasedCycleId)
+        if (freshCycle) setPastCycle(freshCycle)
+      }
       await refreshProjectInStore()
       setIsReplaceModalOpen(false)
       setReplaceReport(null)
     } catch (err: any) {
       toast.error(err?.message || 'Failed to update detailed report')
     } finally {
-      setReplacingReport(false)
+      setReplacingReport(null)
     }
   }
 
@@ -274,7 +313,7 @@ export default function ProjectCalibrationPage() {
     if (!id) return
     setDownloadingTopLow(true)
     try {
-      const result = await apiClient.downloadTopLowPerformingPdf(id)
+      const result = await apiClient.downloadTopLowPerformingPdf(id, pastCycle?.readOnly ? cycleId : null)
       if (!result.success || !result.blob) {
         toast.error(result.message || 'Could not download Top & Lowest PDF')
         return
@@ -293,6 +332,34 @@ export default function ProjectCalibrationPage() {
     }
   }
 
+  const handleDownloadInitial = async () => {
+    if (!id) return
+    setDownloadingInitial(true)
+    try {
+      await downloadInitialReportPdf(
+        id,
+        pastCycle?.readOnly ? pastCycle.initialReportFileName : project?.initialReportFileName,
+        pastCycle?.readOnly ? cycleId : null,
+      )
+    } finally {
+      setDownloadingInitial(false)
+    }
+  }
+
+  const handleDownloadDetailed = async () => {
+    if (!id) return
+    setDownloadingDetailed(true)
+    try {
+      await downloadDetailedReportPdf(
+        id,
+        pastCycle?.readOnly ? pastCycle.certifiedReportFileName : project?.certifiedReportFileName,
+        pastCycle?.readOnly ? cycleId : null,
+      )
+    } finally {
+      setDownloadingDetailed(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center p-20 gap-3">
@@ -302,17 +369,61 @@ export default function ProjectCalibrationPage() {
     )
   }
 
+  if (cycleId && pastLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center p-20 gap-3">
+        <Spinner className="w-8 h-8 text-[#B5111B]" />
+        <span className="text-sm font-medium text-slate-500">Loading Calibration & Review Console...</span>
+      </div>
+    )
+  }
+
+  if (cycleId && !pastCycle) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-700">
+        This report could not be loaded.
+      </div>
+    )
+  }
+
+  const viewingReleased = Boolean(pastCycle?.readOnly)
+  const shownRollup = viewingReleased ? pastCycle?.rollup || null : rollup
+  const reportRecord = viewingReleased ? pastCycle : project
+  const snapshotOverrides: Record<string, number> = {}
+  if (viewingReleased && shownRollup?.analystOverrides) {
+    Object.keys(shownRollup.analystOverrides).forEach((key) => {
+      snapshotOverrides[key] = shownRollup.analystOverrides[key].calibratedValue
+    })
+  }
+  const shownOverrides = viewingReleased ? snapshotOverrides : overrides
+  const shownNotes = viewingReleased ? shownRollup?.calibrationNotes || "" : notes
+  const shownStaged = viewingReleased
+    ? (Array.isArray(pastCycle?.stagedData) ? pastCycle.stagedData : [])
+    : (Array.isArray(stagedData) ? stagedData : [])
+
   // Highest 10-scale score first (matches Rank #1 → #12)
-  const categoryScores = [...(rollup?.categoryScores || [])].sort((a: any, b: any) => {
+  const categoryScores = [...(shownRollup?.categoryScores || [])].sort((a: any, b: any) => {
     const byScore = (Number(b.scoreTenScale) || 0) - (Number(a.scoreTenScale) || 0)
     if (byScore !== 0) return byScore
     return (Number(a.rank) || 999) - (Number(b.rank) || 999)
   })
-  const isPublished = project?.status === 'PUBLISHED'
-  const initialReportUrl = project?.initialReportUrl || null
-  const initialReportFileName = project?.initialReportFileName || 'Initial Scorecard Report.pdf'
-  const certifiedReportUrl = project?.certifiedReportUrl || null
-  const certifiedReportFileName = project?.certifiedReportFileName || 'Detailed Scorecard Report.pdf'
+  const isPublished = viewingReleased
+    ? String(pastCycle?.status || "").toUpperCase() === "PUBLISHED"
+    : project?.status === "PUBLISHED"
+  const initialReportUrl = reportRecord?.initialReportUrl || null
+  const initialReportFileName = reportRecord?.initialReportFileName || "Initial Scorecard Report.pdf"
+  const certifiedReportUrl = reportRecord?.certifiedReportUrl || null
+  const certifiedReportFileName = reportRecord?.certifiedReportFileName || "Detailed Scorecard Report.pdf"
+  const initialReportGeneratedAt = reportRecord?.initialReportGeneratedAt || null
+  const certifiedReportUploadedAt = reportRecord?.certifiedReportUploadedAt || null
+  const chartProject = viewingReleased && project
+    ? {
+        ...project,
+        data: pastCycle?.data || {},
+        rollup: pastCycle?.rollup || null,
+        status: pastCycle?.status || project.status,
+      }
+    : project
 
   return (
     <div className="space-y-6 pb-16">
@@ -334,19 +445,19 @@ export default function ProjectCalibrationPage() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-600">Overall Rollup</span>
             <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-              rollup?.performanceBand === 'Good' || rollup?.performanceBand === 'Excellent'
+              shownRollup?.performanceBand === 'Good' || shownRollup?.performanceBand === 'Excellent'
                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
                 : 'bg-amber-50 text-amber-700 border border-amber-300'
             }`}>
-              {rollup?.performanceBand || 'Average'} Band
+              {shownRollup?.performanceBand || 'Average'} Band
             </span>
           </div>
 
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl sm:text-4xl font-black text-slate-900">{rollup?.overallScoreTenScale || '0.0'}</span>
+            <span className="text-3xl sm:text-4xl font-black text-slate-900">{shownRollup?.overallScoreTenScale || '0.0'}</span>
             <span className="text-sm font-semibold text-slate-400">/ 10.0</span>
             <span className="text-xs font-bold text-[#B5111B] ml-auto bg-red-50 border border-red-200/70 px-2 py-0.5 rounded-md">
-              {rollup?.overallScorePercentage || '0'}% Overall
+              {shownRollup?.overallScorePercentage || '0'}% Overall
             </span>
           </div>
 
@@ -363,39 +474,44 @@ export default function ProjectCalibrationPage() {
         </div>
       </div>
 
-      {/* Control Actions Bar */}
-      <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRecalculate}
-            disabled={recalculating || categoryScores.length === 0}
-            className="flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer disabled:opacity-50"
-          >
-            <ArrowsClockwiseIcon weight="bold" className={`w-3.5 h-3.5 text-slate-500 ${recalculating ? 'animate-spin' : ''}`} />
-            {recalculating ? 'Recalculating...' : 'Recalculate Rollup'}
-          </Button>
-          <span className="text-xs text-slate-400 hidden sm:inline">
-            Recalculates scores with analyst overrides factored in
-          </span>
+      {viewingReleased ? (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+          This report is released. The calibration below is the saved snapshot and cannot be edited.
         </div>
+      ) : (
+        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRecalculate}
+              disabled={recalculating || categoryScores.length === 0}
+              className="flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <ArrowsClockwiseIcon weight="bold" className={`w-3.5 h-3.5 text-slate-500 ${recalculating ? 'animate-spin' : ''}`} />
+              {recalculating ? 'Recalculating...' : 'Recalculate Rollup'}
+            </Button>
+            <span className="text-xs text-slate-400 hidden sm:inline">
+              Recalculates scores with analyst overrides factored in
+            </span>
+          </div>
 
-        <Button
-          size="sm"
-          onClick={handlePublish}
-          disabled={publishing || isPublished || categoryScores.length === 0}
-          className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50"
-        >
-          <ShieldCheckIcon weight="duotone" className="w-4 h-4" />
-          {publishing ? 'Publishing...' : isPublished ? 'Scorecard Published' : 'Approve & Publish Scorecard'}
-        </Button>
-      </div>
+          <Button
+            size="sm"
+            onClick={handlePublish}
+            disabled={publishing || isPublished || categoryScores.length === 0}
+            className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50"
+          >
+            <ShieldCheckIcon weight="duotone" className="w-4 h-4" />
+            {publishing ? 'Publishing...' : isPublished ? 'Scorecard Published' : 'Approve & Publish Scorecard'}
+          </Button>
+        </div>
+      )}
 
       {isPublished && (
         <div className={cn("grid grid-cols-1 gap-4", isSuperAdmin ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
           <Card className="border-sky-200/80 shadow-xs overflow-hidden bg-sky-50/40">
-            <CardContent className="p-4 sm:p-5 flex flex-col gap-4">
+            <CardContent className="p-4 sm:p-5 flex flex-col gap-4 h-full">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-white border border-sky-200 flex items-center justify-center shrink-0">
                   <FilePdfIcon weight="duotone" className="w-5 h-5 text-sky-700" />
@@ -403,15 +519,15 @@ export default function ProjectCalibrationPage() {
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900">Initial scorecard report</div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    Auto-generated on publish and emailed to the customer.
+                    Auto-generated on publish and emailed to the client.
                   </div>
                   {initialReportUrl ? (
                     <>
                       <div className="text-xs text-slate-600 truncate mt-1.5 font-medium">{initialReportFileName}</div>
-                      {project?.initialReportGeneratedAt && (
+                      {initialReportGeneratedAt && (
                         <div className="text-[11px] text-slate-400 mt-0.5">
                           Generated{' '}
-                          {new Date(project.initialReportGeneratedAt).toLocaleDateString('en-US', {
+                          {new Date(initialReportGeneratedAt).toLocaleDateString('en-US', {
                             month: 'short',
                             day: 'numeric',
                             year: 'numeric',
@@ -425,7 +541,7 @@ export default function ProjectCalibrationPage() {
                 </div>
               </div>
               {initialReportUrl && (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 mt-auto">
                   <a
                     href={initialReportUrl}
                     target="_blank"
@@ -435,23 +551,22 @@ export default function ProjectCalibrationPage() {
                     <ArrowSquareOutIcon weight="bold" className="w-3.5 h-3.5" />
                     View
                   </a>
-                  <a
-                    href={initialReportUrl}
-                    download={initialReportFileName}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  <button
+                    type="button"
+                    onClick={handleDownloadInitial}
+                    disabled={downloadingInitial}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                   >
-                    <DownloadSimpleIcon weight="bold" className="w-3.5 h-3.5" />
-                    Download
-                  </a>
+                    <DownloadSimpleIcon weight="bold" className={cn("w-3.5 h-3.5", downloadingInitial && "animate-pulse")} />
+                    {downloadingInitial ? 'Downloading…' : 'Download'}
+                  </button>
                 </div>
               )}
             </CardContent>
           </Card>
 
           <Card className="border-emerald-200/80 shadow-xs overflow-hidden bg-emerald-50/40">
-            <CardContent className="p-4 sm:p-5 flex flex-col gap-4">
+            <CardContent className="p-4 sm:p-5 flex flex-col gap-4 h-full">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-white border border-emerald-200 flex items-center justify-center shrink-0">
                   <FilePdfIcon weight="duotone" className="w-5 h-5 text-emerald-700" />
@@ -459,15 +574,15 @@ export default function ProjectCalibrationPage() {
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900">Detailed report (15–30 days)</div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    Admin upload - customer is emailed automatically on upload.
+                    Admin upload. Save stores it; Save & Email also sends it to the client.
                   </div>
                   {certifiedReportUrl ? (
                     <>
                       <div className="text-xs text-slate-600 truncate mt-1.5 font-medium">{certifiedReportFileName}</div>
-                      {project?.certifiedReportUploadedAt && (
+                      {certifiedReportUploadedAt && (
                         <div className="text-[11px] text-slate-400 mt-0.5">
                           Uploaded{' '}
-                          {new Date(project.certifiedReportUploadedAt).toLocaleDateString('en-US', {
+                          {new Date(certifiedReportUploadedAt).toLocaleDateString('en-US', {
                             month: 'short',
                             day: 'numeric',
                             year: 'numeric',
@@ -480,7 +595,7 @@ export default function ProjectCalibrationPage() {
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 mt-auto">
                 {certifiedReportUrl && (
                   <>
                     <a
@@ -492,16 +607,15 @@ export default function ProjectCalibrationPage() {
                       <ArrowSquareOutIcon weight="bold" className="w-3.5 h-3.5" />
                       View
                     </a>
-                    <a
-                      href={certifiedReportUrl}
-                      download={certifiedReportFileName}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    <button
+                      type="button"
+                      onClick={handleDownloadDetailed}
+                      disabled={downloadingDetailed}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                     >
-                      <DownloadSimpleIcon weight="bold" className="w-3.5 h-3.5" />
-                      Download
-                    </a>
+                      <DownloadSimpleIcon weight="bold" className={cn("w-3.5 h-3.5", downloadingDetailed && "animate-pulse")} />
+                      {downloadingDetailed ? 'Downloading…' : 'Download'}
+                    </button>
                   </>
                 )}
                 <Button
@@ -563,7 +677,9 @@ export default function ProjectCalibrationPage() {
                   : 'Assigned Categories - Normalized Scores & Calibration'}
               </CardTitle>
               <p className="text-xs text-slate-500 font-normal mt-0.5">
-                Formula: (Client Metric Points / Max Possible Points) × 10. You can override points directly in the right column.
+                {viewingReleased
+                  ? "Formula: (Client Metric Points / Max Possible Points) × 10. Overrides are the values saved with this report."
+                  : "Formula: (Client Metric Points / Max Possible Points) × 10. You can override points directly in the right column."}
               </p>
             </div>
             <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
@@ -597,7 +713,7 @@ export default function ProjectCalibrationPage() {
                   </tr>
                 ) : (
                   categoryScores.map((cat: any) => {
-                  const currentOverride = overrides[cat.categoryKey] ?? cat.totalClientPoints
+                  const currentOverride = shownOverrides[cat.categoryKey] ?? cat.totalClientPoints
 
                   return (
                     <tr key={cat.categoryKey} className="hover:bg-slate-50/80 transition-colors">
@@ -627,13 +743,15 @@ export default function ProjectCalibrationPage() {
                           step="0.5"
                           max={cat.totalMaxPoints}
                           value={currentOverride}
+                          readOnly={viewingReleased}
+                          disabled={viewingReleased}
                           onChange={(e) =>
                             setOverrides((prev) => ({
                               ...prev,
                               [cat.categoryKey]: Number(e.target.value),
                             }))
                           }
-                          className="w-20 text-xs p-1.5 text-right rounded-md border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors"
+                          className="w-20 text-xs p-1.5 text-right rounded-md border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors disabled:bg-slate-50 disabled:text-slate-700"
                         />
                       </td>
                       {isSuperAdmin && isPublished && (
@@ -675,22 +793,25 @@ export default function ProjectCalibrationPage() {
               </label>
               <textarea
                 rows={4}
-                value={notes}
+                value={shownNotes}
+                readOnly={viewingReleased}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Document adjustments made based on local interviews, field observations, or geographic weighting..."
-                className="w-full text-xs p-3 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors"
+                className="w-full text-xs p-3 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors read-only:bg-slate-50"
               />
             </div>
-            <div className="flex justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleRecalculate}
-                className="text-xs h-8 px-3.5 border-slate-300 text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
-              >
-                Save Calibration Notes
-              </Button>
-            </div>
+            {!viewingReleased && (
+              <div className="flex justify-end">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleRecalculate}
+                  className="text-xs h-8 px-3.5 border-slate-300 text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
+                >
+                  Save Calibration Notes
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -699,31 +820,35 @@ export default function ProjectCalibrationPage() {
           <CardHeader className="border-b border-slate-100 pb-3 flex flex-row items-center justify-between gap-2">
             <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <DatabaseIcon weight="duotone" className="w-4 h-4 text-[#B5111B]" />
-              Secondary API Ingestion ({(Array.isArray(stagedData) ? stagedData.length : 0)} Indicators)
+              Secondary API Ingestion ({shownStaged.length} Indicators)
             </CardTitle>
             <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleTriggerIngestion}
-                disabled={ingesting}
-                className="h-7 px-2.5 text-[11px] text-slate-700 hover:text-slate-900 hover:bg-slate-100 border-slate-200 rounded-md font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                title="Re-query Census, BLS, and EPA APIs for this county"
-              >
-                <ArrowsClockwiseIcon weight="bold" className={cn("w-3 h-3 text-slate-500", ingesting && "animate-spin")} />
-                <span>{ingesting ? 'Syncing...' : 'Re-fetch APIs'}</span>
-              </Button>
+              {!viewingReleased && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleTriggerIngestion}
+                  disabled={ingesting}
+                  className="h-7 px-2.5 text-[11px] text-slate-700 hover:text-slate-900 hover:bg-slate-100 border-slate-200 rounded-md font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  title="Re-query Census, BLS, and EPA APIs for this county"
+                >
+                  <ArrowsClockwiseIcon weight="bold" className={cn("w-3 h-3 text-slate-500", ingesting && "animate-spin")} />
+                  <span>{ingesting ? 'Syncing...' : 'Re-fetch APIs'}</span>
+                </Button>
+              )}
               <span className="text-[11px] text-slate-400 font-mono hidden sm:inline">Phase 2 Staging Lake</span>
             </div>
           </CardHeader>
           <CardContent className="p-4">
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {!Array.isArray(stagedData) || stagedData.length === 0 ? (
+              {shownStaged.length === 0 ? (
                 <div className="text-xs text-slate-400 py-6 text-center">
-                  No automated API data staged yet. Click &quot;Re-fetch APIs&quot; above to ingest data.
+                  {viewingReleased
+                    ? "No API indicators were saved with this report."
+                    : "No automated API data staged yet. Click \"Re-fetch APIs\" above to ingest data."}
                 </div>
               ) : (
-                stagedData.map((s: any) => (
+                shownStaged.map((s: any) => (
                   <div
                     key={s.id || s.metricKey}
                     className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs"
@@ -755,14 +880,9 @@ export default function ProjectCalibrationPage() {
       >
         <div className="space-y-4">
           <p className="text-sm text-slate-600 leading-relaxed">
-            Publishing generates the <strong>initial scorecard PDF</strong> from current category scores,
-            emails it to the customer, and unlocks portal download. You can upload the{' '}
-            <strong>detailed report</strong> later (typically 15–30 days).
+            Publishing generates the <strong>initial report</strong> for internal review. Upload the{' '}
+            <strong>final report</strong> to send it to the client.
           </p>
-
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600 leading-relaxed">
-            No PDF upload is required at publish time.
-          </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button
@@ -781,7 +901,7 @@ export default function ProjectCalibrationPage() {
               className="h-9 px-4 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
             >
               <ShieldCheckIcon weight="duotone" className="w-4 h-4 mr-1.5" />
-              {publishing ? 'Publishing…' : 'Publish & email initial PDF'}
+              {publishing ? 'Publishing…' : 'Publish scorecard'}
             </Button>
           </div>
         </div>
@@ -798,9 +918,10 @@ export default function ProjectCalibrationPage() {
         className="max-w-lg"
       >
         <div className="space-y-4">
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Upload the detailed / certified scorecard PDF. The customer is emailed automatically when
-            you save. The project stays published; the initial report is unchanged.
+          <p className="text-sm text-slate-600 leading-relaxed break-words">
+            {viewingReleased
+              ? "Upload the detailed scorecard PDF for this released report. Save stores it on this report. Save & Email also sends it to the client. The active report is left unchanged."
+              : "Upload the detailed scorecard PDF. Save stores it on the project. Save & Email also sends it to the client. The initial report stays as it is."}
           </p>
 
           <input
@@ -812,7 +933,7 @@ export default function ProjectCalibrationPage() {
           />
 
           {replaceReport ? (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 flex items-center justify-between gap-3">
+            <div className="w-full min-w-0 overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <FilePdfIcon weight="duotone" className="w-5 h-5 text-emerald-700 shrink-0" />
                 <div className="min-w-0">
@@ -823,7 +944,7 @@ export default function ProjectCalibrationPage() {
               <button
                 type="button"
                 onClick={() => setReplaceReport(null)}
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white"
+                className="shrink-0 p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white"
                 aria-label="Remove PDF"
               >
                 <XIcon weight="bold" className="w-4 h-4" />
@@ -847,7 +968,7 @@ export default function ProjectCalibrationPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={replacingReport || uploadingReport}
+              disabled={replacingReport !== null || uploadingReport}
               onClick={() => {
                 setIsReplaceModalOpen(false)
                 setReplaceReport(null)
@@ -857,12 +978,21 @@ export default function ProjectCalibrationPage() {
               Cancel
             </Button>
             <Button
+              variant="outline"
               size="sm"
-              disabled={replacingReport || uploadingReport || !replaceReport?.reportUrl}
-              onClick={executeReplaceReport}
+              disabled={replacingReport !== null || uploadingReport || !replaceReport?.reportUrl}
+              onClick={() => void executeReplaceReport(false)}
+              className="h-9 px-4 text-xs font-semibold"
+            >
+              {replacingReport === 'save' ? 'Saving…' : 'Save'}
+            </Button>
+            <Button
+              size="sm"
+              disabled={replacingReport !== null || uploadingReport || !replaceReport?.reportUrl}
+              onClick={() => void executeReplaceReport(true)}
               className="h-9 px-4 text-xs font-semibold bg-[#B5111B] hover:bg-[#8F0D15] text-white"
             >
-              {replacingReport ? 'Saving…' : 'Save & email customer'}
+              {replacingReport === 'email' ? 'Saving…' : 'Save & Email'}
             </Button>
           </div>
         </div>
@@ -872,7 +1002,7 @@ export default function ProjectCalibrationPage() {
         open={Boolean(chartsCategory)}
         onClose={() => setChartsCategory(null)}
         categoryLabel={chartsCategory || ''}
-        project={project as any}
+        project={chartProject as any}
         templates={templates || []}
         widgets={widgets || []}
       />

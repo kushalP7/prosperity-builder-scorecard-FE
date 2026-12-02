@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useParams } from "@/lib/router-compat"
+import { useParams, useSearchParams } from "@/lib/router-compat"
 import { useAppStore } from "@/store"
 import { apiClient } from "@/lib/api"
 import { toast } from "@/components/ui/toast"
@@ -240,6 +240,7 @@ function generateProductionIntakeValues(projectName: string, categories: any[]):
 export default function ProjectIntakePage() {
   const routeParams = useParams<{ id: string }>()
   const id = routeParams.id || ""
+  const cycleId = useSearchParams().get("cycle")
   const { projects } = useAppStore()
   const project = projects.find((p) => p.id === id)
 
@@ -256,7 +257,7 @@ export default function ProjectIntakePage() {
       if (!id) return
       setLoading(true)
       try {
-        const data = await apiClient.getQuestionnaireSubmission(id)
+        const data = await apiClient.getQuestionnaireSubmission(id, cycleId)
         if (data) {
           setSubmission(data)
           const initialAnswers: Record<string, any> = {}
@@ -274,7 +275,7 @@ export default function ProjectIntakePage() {
       }
     }
     loadData()
-  }, [id])
+  }, [id, cycleId])
 
   const handleInputChange = (key: string, value: any) => {
     setAnswers((prev) => ({
@@ -375,7 +376,8 @@ export default function ProjectIntakePage() {
   const progressPct = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0
 
   const isSubmitted = submission?.status === 'SUBMITTED' || project?.status === 'PUBLISHED' || project?.status === 'CALCULATED' || project?.status === 'INTAKE_SUBMITTED'
-  const isLocked = isSubmitted || intakeBlocked
+  const readOnly = Boolean(submission?.readOnly)
+  const isLocked = isSubmitted || intakeBlocked || readOnly
 
   return (
     <div className="space-y-6 pb-16">
@@ -385,17 +387,21 @@ export default function ProjectIntakePage() {
 
         <div className="space-y-2 max-w-2xl">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            {project?.name || 'Scorecard Intake Questionnaire'}
+            {project?.name || "Scorecard Intake Questionnaire"}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-            Gathering verified local indicators across 12 essential Quality of Life categories. Responses feed directly into the metric normalization and scoring engine.
+            Gathering verified local indicators across 12 essential Quality of
+            Life categories. Responses feed directly into the metric
+            normalization and scoring engine.
           </p>
         </div>
 
         <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/90 min-w-[260px] space-y-2.5">
           <div className="flex justify-between items-center text-xs text-slate-700">
             <span className="font-semibold text-slate-600">Completion</span>
-            <span className="font-bold text-[#B5111B]">{answeredCount} of {totalQuestions} answered ({progressPct}%)</span>
+            <span className="font-bold text-[#B5111B]">
+              {answeredCount} of {totalQuestions} answered ({progressPct}%)
+            </span>
           </div>
           <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
             <div
@@ -404,28 +410,48 @@ export default function ProjectIntakePage() {
             />
           </div>
           <div className="flex items-center justify-between pt-1">
-            <span className="text-[11px] text-slate-500 font-medium">Status:</span>
-            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${isSubmitted
-              ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
-              : 'bg-amber-50 text-amber-700 border border-amber-300'
-              }`}>
-              {isSubmitted ? 'SUBMITTED' : intakeBlocked ? 'LOCKED' : 'DRAFT IN PROGRESS'}
+            <span className="text-[11px] text-slate-500 font-medium">
+              Status:
+            </span>
+            <span
+              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                isSubmitted
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-300"
+                  : "bg-amber-50 text-amber-700 border border-amber-300"
+              }`}
+            >
+              {isSubmitted
+                ? "SUBMITTED"
+                : intakeBlocked
+                  ? "LOCKED"
+                  : "DRAFT IN PROGRESS"}
             </span>
           </div>
         </div>
       </div>
 
-      {intakeBlocked && (
+      {readOnly && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+          This report is released. Answers are shown for reference and cannot be edited.
+        </div>
+      )}
+
+      {intakeBlocked && !readOnly && (
         <div
           role="alert"
           className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-sm text-amber-950 shadow-xs"
         >
-          <WarningCircleIcon weight="duotone" className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <WarningCircleIcon
+            weight="duotone"
+            className="w-5 h-5 text-amber-600 shrink-0 mt-0.5"
+          />
           <div className="space-y-1">
             <p className="font-semibold text-amber-900">Questionnaire locked</p>
             <p className="text-xs sm:text-sm text-amber-800/90 leading-relaxed">
-              This project has no assigned sections and the location (state/county) is not confirmed.
-              Assign at least one section and confirm location before filling, saving, or submitting Client Intake.
+              This project has no assigned sections and the location
+              (state/county) is not confirmed. Assign at least one section and
+              confirm location before filling, saving, or submitting Client
+              Intake.
             </p>
           </div>
         </div>
@@ -434,13 +460,19 @@ export default function ProjectIntakePage() {
       {/* Action Bar */}
       <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
-          <InfoIcon weight="duotone" className="w-4 h-4 text-[#B5111B] shrink-0" />
+          <InfoIcon
+            weight="duotone"
+            className="w-4 h-4 text-[#B5111B] shrink-0"
+          />
           <span>
-            {intakeBlocked
-              ? 'Editing is disabled until sections are assigned and location is confirmed.'
-              : 'Fill in the fields below. No external APIs are called.'}
+            {readOnly
+              ? "Viewing a released report. Switch to the active update to edit."
+              : intakeBlocked
+              ? "Editing is disabled until sections are assigned and location is confirmed."
+              : "Fill in the fields below. No external APIs are called."}
           </span>
         </div>
+        {!readOnly && (
         <div className="flex items-center gap-2.5">
           {/* Hidden for now — local benchmark autofill
           <Button
@@ -451,8 +483,8 @@ export default function ProjectIntakePage() {
             className="flex items-center gap-1.5 text-xs h-9 px-3.5 border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 font-semibold cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
             title={
               intakeBlocked
-                ? 'Assign sections and confirm location first'
-                : 'Auto-fill realistic baseline values for all 142 questions locally (no external APIs)'
+                ? "Assign sections and confirm location first"
+                : "Auto-fill realistic baseline values for all 142 questions locally (no external APIs)"
             }
           >
             Auto-Fill Benchmarks
@@ -465,8 +497,11 @@ export default function ProjectIntakePage() {
             disabled={saving || isLocked}
             className="flex items-center gap-1.5 text-xs h-9 px-3.5 border-slate-300 text-slate-700 hover:bg-slate-50 font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <FloppyDiskIcon weight="duotone" className="w-3.5 h-3.5 text-slate-500" />
-            {saving ? 'Saving...' : 'Save Draft'}
+            <FloppyDiskIcon
+              weight="duotone"
+              className="w-3.5 h-3.5 text-slate-500"
+            />
+            {saving ? "Saving..." : "Save Draft"}
           </Button>
           <Button
             size="sm"
@@ -475,9 +510,14 @@ export default function ProjectIntakePage() {
             className="bg-[#B5111B] hover:bg-[#9B0F17] text-white flex items-center gap-1.5 text-xs h-9 px-4 font-semibold shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <PaperPlaneRightIcon weight="bold" className="w-3.5 h-3.5" />
-            {submitting ? 'Submitting...' : isSubmitted ? 'Intake Submitted' : 'Submit Questionnaire'}
+            {submitting
+              ? "Submitting..."
+              : isSubmitted
+                ? "Intake Submitted"
+                : "Submit Questionnaire"}
           </Button>
         </div>
+        )}
       </div>
 
       {/* 12 Categories Tabs & Forms */}
@@ -488,28 +528,41 @@ export default function ProjectIntakePage() {
             12 QOL Categories
           </h3>
           {categories.map((cat: any, idx: number) => {
-            const catAnswered = (cat.questions || []).filter((q: any) => answers[q.key] !== undefined && answers[q.key] !== '' && answers[q.key] !== null).length
-            const isCatComplete = catAnswered === (cat.questions?.length || 0) && (cat.questions?.length || 0) > 0
-            const isActive = activeCategory === cat.categoryKey
+            const catAnswered = (cat.questions || []).filter(
+              (q: any) =>
+                answers[q.key] !== undefined &&
+                answers[q.key] !== "" &&
+                answers[q.key] !== null,
+            ).length;
+            const isCatComplete =
+              catAnswered === (cat.questions?.length || 0) &&
+              (cat.questions?.length || 0) > 0;
+            const isActive = activeCategory === cat.categoryKey;
 
             return (
               <button
                 key={cat.categoryKey}
                 onClick={() => setActiveCategory(cat.categoryKey)}
-                className={`w-full text-left px-3 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between transition-colors ${isActive
-                  ? 'bg-red-50/90 text-[#B5111B] font-bold border-l-4 border-[#B5111B] shadow-2xs'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                  }`}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between transition-colors ${
+                  isActive
+                    ? "bg-red-50/90 text-[#B5111B] font-bold border-l-4 border-[#B5111B] shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                }`}
               >
                 <div className="flex items-center gap-2 truncate pr-2">
-                  <span className={`text-[11px] font-mono shrink-0 ${isActive ? 'text-[#B5111B]/70 font-bold' : 'text-slate-400'}`}>
-                    {(idx + 1).toString().padStart(2, '0')}
+                  <span
+                    className={`text-[11px] font-mono shrink-0 ${isActive ? "text-[#B5111B]/70 font-bold" : "text-slate-400"}`}
+                  >
+                    {(idx + 1).toString().padStart(2, "0")}
                   </span>
                   <span className="truncate">{cat.categoryLabel}</span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   {isCatComplete ? (
-                    <CheckCircleIcon weight="duotone" className="w-3.5 h-3.5 text-[#B5111B]" />
+                    <CheckCircleIcon
+                      weight="duotone"
+                      className="w-3.5 h-3.5 text-[#B5111B]"
+                    />
                   ) : (
                     <span className="text-[10px] text-slate-400 font-mono">
                       {catAnswered}/{cat.questions?.length || 0}
@@ -517,7 +570,7 @@ export default function ProjectIntakePage() {
                   )}
                 </div>
               </button>
-            )
+            );
           })}
         </div>
 
@@ -526,7 +579,10 @@ export default function ProjectIntakePage() {
           {categories
             .filter((cat: any) => cat.categoryKey === activeCategory)
             .map((cat: any) => (
-              <Card key={cat.categoryKey} className="border-slate-200/90 shadow-xs">
+              <Card
+                key={cat.categoryKey}
+                className="border-slate-200/90 shadow-xs"
+              >
                 <CardHeader className="border-b border-slate-100 pb-4">
                   <div className="space-y-1">
                     <CardTitle className="text-lg font-bold text-slate-900">
@@ -540,12 +596,12 @@ export default function ProjectIntakePage() {
                 <CardContent className="p-6 space-y-6">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     {cat.questions.map((q: any) => {
-                      const val = answers[q.key] ?? ''
+                      const val = answers[q.key] ?? "";
 
                       return (
                         <div
                           key={q.key}
-                          className={`space-y-1.5 ${q.type === 'textarea' ? 'md:col-span-2' : ''}`}
+                          className={`space-y-1.5 ${q.type === "textarea" ? "md:col-span-2" : ""}`}
                         >
                           <div className="flex items-center justify-between">
                             <label className="text-xs font-semibold text-slate-800">
@@ -558,14 +614,16 @@ export default function ProjectIntakePage() {
                             )}
                           </div>
 
-                          {q.type === 'boolean' ? (
+                          {q.type === "boolean" ? (
                             <div className="flex items-center gap-4 pt-1">
                               <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                                 <input
                                   type="radio"
                                   name={q.key}
                                   checked={val === true}
-                                  onChange={() => handleInputChange(q.key, true)}
+                                  onChange={() =>
+                                    handleInputChange(q.key, true)
+                                  }
                                   disabled={isLocked}
                                   className="accent-[#B5111B]"
                                 />
@@ -576,36 +634,58 @@ export default function ProjectIntakePage() {
                                   type="radio"
                                   name={q.key}
                                   checked={val === false}
-                                  onChange={() => handleInputChange(q.key, false)}
+                                  onChange={() =>
+                                    handleInputChange(q.key, false)
+                                  }
                                   disabled={isLocked}
                                   className="accent-[#B5111B]"
                                 />
                                 No (0)
                               </label>
                             </div>
-                          ) : q.type === 'textarea' ? (
+                          ) : q.type === "textarea" ? (
                             <textarea
                               rows={3}
                               value={val}
-                              placeholder={q.placeholder || 'Enter notes or local observations...'}
-                              onChange={(e) => handleInputChange(q.key, e.target.value)}
+                              placeholder={
+                                q.placeholder ||
+                                "Enter notes or local observations..."
+                              }
+                              onChange={(e) =>
+                                handleInputChange(q.key, e.target.value)
+                              }
                               disabled={isLocked}
                               className="w-full text-xs p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors disabled:bg-slate-50 disabled:cursor-not-allowed"
                             />
-                          ) : q.type === 'date' ? (
+                          ) : q.type === "date" ? (
                             <input
                               type="date"
-                              value={val ? (typeof val === 'string' && val.includes('T') ? val.split('T')[0] : String(val).slice(0, 10)) : ''}
-                              onChange={(e) => handleInputChange(q.key, e.target.value)}
+                              value={
+                                val
+                                  ? typeof val === "string" && val.includes("T")
+                                    ? val.split("T")[0]
+                                    : String(val).slice(0, 10)
+                                  : ""
+                              }
+                              onChange={(e) =>
+                                handleInputChange(q.key, e.target.value)
+                              }
                               disabled={isLocked}
                               className="w-full text-xs p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors bg-white text-slate-800 disabled:bg-slate-50 disabled:cursor-not-allowed"
                             />
-                          ) : q.type === 'number' ? (
+                          ) : q.type === "number" ? (
                             <input
                               type="number"
                               value={val}
-                              placeholder={q.placeholder || '0'}
-                              onChange={(e) => handleInputChange(q.key, e.target.value === '' ? '' : Number(e.target.value))}
+                              placeholder={q.placeholder || "0"}
+                              onChange={(e) =>
+                                handleInputChange(
+                                  q.key,
+                                  e.target.value === ""
+                                    ? ""
+                                    : Number(e.target.value),
+                                )
+                              }
                               disabled={isLocked}
                               className="w-full text-xs p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors disabled:bg-slate-50 disabled:cursor-not-allowed"
                             />
@@ -613,14 +693,16 @@ export default function ProjectIntakePage() {
                             <input
                               type="text"
                               value={val}
-                              placeholder={q.placeholder || 'Enter response...'}
-                              onChange={(e) => handleInputChange(q.key, e.target.value)}
+                              placeholder={q.placeholder || "Enter response..."}
+                              onChange={(e) =>
+                                handleInputChange(q.key, e.target.value)
+                              }
                               disabled={isLocked}
                               className="w-full text-xs p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors disabled:bg-slate-50 disabled:cursor-not-allowed"
                             />
                           )}
                         </div>
-                      )
+                      );
                     })}
                   </div>
 
@@ -634,9 +716,6 @@ export default function ProjectIntakePage() {
                     >
                       Save Progress
                     </Button>
-                    <div className="text-xs text-slate-400">
-                      Auto-saved drafts are accessible to both client and analysts.
-                    </div>
                   </div>
                 </CardContent>
               </Card>
@@ -650,7 +729,7 @@ export default function ProjectIntakePage() {
         isLoading={submitting}
         loadingText="Submitting..."
         onClose={() => {
-          if (!submitting) setIsConfirmOpen(false)
+          if (!submitting) setIsConfirmOpen(false);
         }}
         onConfirm={handleSubmit}
         title="Submit Client Intake Questionnaire"
@@ -661,5 +740,5 @@ export default function ProjectIntakePage() {
         variant="primary"
       />
     </div>
-  )
+  );
 }

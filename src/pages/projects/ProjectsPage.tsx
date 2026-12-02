@@ -626,11 +626,23 @@ export default function ProjectsPage() {
                       Client: {project.clientName}
                     </p>
                     <p className="text-xs leading-5 text-muted-foreground font-normal truncate">
-                      {project.county || "Lee County"}, {project.state || "North Carolina"}
-                      <span className="text-muted-foreground">
-                        {" "}
-                        (FIPS: {project.stateFips || "37"}-{project.countyFips || "105"})
-                      </span>
+                      {String(project.jurisdictionType || "").toUpperCase() === "CITY" && project.city ? (
+                        <>
+                          {project.city}, {project.state || "North Carolina"}
+                          <span className="text-muted-foreground">
+                            {" "}
+                            (Place FIPS: {project.stateFips || "37"}-{project.placeFips || "—"})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          {project.county || "—"}, {project.state || "North Carolina"}
+                          <span className="text-muted-foreground">
+                            {" "}
+                            (FIPS: {project.stateFips || "37"}-{project.countyFips || "—"})
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
 

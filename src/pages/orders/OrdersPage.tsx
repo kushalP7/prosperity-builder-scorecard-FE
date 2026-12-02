@@ -29,8 +29,8 @@ import { cn } from "@/lib/utils"
 import { DataTable } from "@/components/ui/data-table"
 import { ColumnDef, SortingState } from "@tanstack/react-table"
 import { apiClient } from "@/lib/api"
-import { Link } from "@/lib/router-compat"
-import { printPaymentReceipt } from "@/lib/payment-receipt"
+import { useRouter } from "@/lib/router-compat"
+import { downloadPaidInvoicePdf } from "@/lib/invoice-download"
 import { createPortal } from "react-dom"
 import { useAppStore } from "@/store"
 
@@ -40,11 +40,28 @@ export type OrderStatusFilter = 'all' | 'pending' | 'paid' | 'failed' | 'refunde
 export interface PaymentTransaction {
   id: string;
   date: string;
+  createdAt?: string | null;
   amount: number;
   method: string;
-  status: 'completed' | 'pending';
+  status: 'completed' | 'pending' | 'refunded';
   reference: string;
-  type: 'Full Package Payment' | 'Full Payment';
+  /** 'Full Payment', or the installment label (e.g. 'Installment 1 of 2'). */
+  type: string;
+  /** Payment attempt id; each payment has its own invoice. */
+  attemptId?: string;
+}
+
+export interface OrderInstallmentItem {
+  sequence: number;
+  amount: number;
+  label: string;
+  dueLabel: string;
+  dueDate?: string | null;
+  status: 'pending' | 'paid' | 'refunded';
+  paidAt?: string | null;
+  paymentAttemptId?: string | null;
+  /** Pending and already falling due (first installment, or report delivered). */
+  isDue: boolean;
 }
 
 export interface TimelineStepItem {
@@ -57,11 +74,11 @@ export interface TimelineStepItem {
 
 /** Customer Roadmap — 5 operational steps (full upfront package payment; no 40/30/30 split) */
 export const TIMELINE_STEPS: TimelineStepItem[] = [
-  { id: 1, label: "Step 1: Package Selection & Full Payment", shortLabel: "Package & Pay", description: "Select Scorecard Only, Subscription, or Combined Package and complete full checkout", icon: CurrencyDollarIcon },
+  { id: 1, label: "Step 1: Package Selection & Payment", shortLabel: "Package & Pay", description: "Select Scorecard Only or a Subscription update; the first installment (or the single update invoice) unlocks the project", icon: CurrencyDollarIcon },
   { id: 2, label: "Step 2: Intake Questionnaire", shortLabel: "Intake", description: "Complete the municipal self-assessment across relevant community areas (90+ data points)", icon: FileTextIcon },
   { id: 3, label: "Step 3: 3rd-Party Data Ingestion", shortLabel: "API Ingestion", description: "Admin syncs Census, BLS, EPA, NCDOT, ESRI and related municipal APIs into the scorecard", icon: DatabaseIcon },
   { id: 4, label: "Step 4: Admin Review, Scoring & Report Upload", shortLabel: "Review & Report", description: "Validate scoring matrix, calibrate indicators, and upload the certified executive PDF", icon: PencilSimpleIcon },
-  { id: 5, label: "Step 5: Final Release & Report Download", shortLabel: "Released", description: "Mark project Released, notify the customer by email, and enable certified PDF download", icon: CheckCircleIcon },
+  { id: 5, label: "Step 5: Final Release & Report Download", shortLabel: "Released", description: "Mark project Released, notify the client by email, and enable certified PDF download", icon: CheckCircleIcon },
 ];
 
 export const TOTAL_ROADMAP_STEPS = TIMELINE_STEPS.length; // 5
@@ -88,7 +105,12 @@ export interface OrderProjectItem {
   initialReportFileName?: string | null;
   certifiedReportUrl?: string | null;
   certifiedReportFileName?: string | null;
+  certifiedReportUploadedAt?: string | null;
+  intakeSubmittedAt?: string | null;
+  ingestionCompletedAt?: string | null;
+  scoreCalculatedAt?: string | null;
   isPrimary?: boolean;
+  createdAt?: string | null;
 }
 
 export interface OrderItem {
@@ -120,6 +142,162 @@ export interface OrderItem {
   customerProjects?: OrderProjectItem[];
   /** invoice (offline); legacy rows may still show stub | stripe */
   provider?: string;
+  packageType?: string;
+  /** Subscription update orders: which update (1-3) of the parent project. */
+  updateNumber?: number | null;
+  /** Payment schedule: one invoice per installment. */
+  installments?: OrderInstallmentItem[];
+  /** Set on a grouped parent row: the invoices in this family, oldest report first. */
+  familyInvoices?: OrderItem[];
+  /** Initial report, or Update N, when this row is one invoice inside a family. */
+  invoiceLabel?: string;
+  /** Earlier reports on a grouped family. The parent row is the active report. */
+  previousCycles?: OrderPreviousCycle[];
+}
+
+export interface OrderPreviousCycle {
+  id: string;
+  projectId: string;
+  sequence: number;
+  label: string;
+  name: string;
+  status: string;
+  timelineStep: number;
+  county?: string;
+  state?: string;
+  year?: number | null;
+  /** Invoice that paid for this report. */
+  orderId?: string | null;
+  /** False while this released report is still the live project, before the next order is paid. */
+  frozen?: boolean;
+  hasCertifiedReport?: boolean;
+  certifiedReportFileName?: string | null;
+  certifiedReportUploadedAt?: string | null;
+  ingestionCompletedAt?: string | null;
+  scoreCalculatedAt?: string | null;
+}
+
+function invoiceForCycle(order: OrderItem, cycle: OrderPreviousCycle): OrderItem | undefined {
+  const invoices = order.familyInvoices || [];
+  if (cycle.orderId) {
+    const byId = invoices.find((inv) => inv.id === cycle.orderId);
+    if (byId) return byId;
+  }
+  return invoices.find((inv) =>
+    cycle.sequence === 0 ? !inv.updateNumber : Number(inv.updateNumber) === cycle.sequence,
+  );
+}
+
+/** Earliest payment date we can show for Step 1 (order → installment → attempt). */
+function resolvePaymentStepDate(raw: {
+  paidAt?: string | null;
+  createdAt?: string | null;
+  status?: string;
+  installments?: Array<{ status?: string; paidAt?: string | null; sequence?: number }>;
+  paymentAttempts?: Array<{ status?: string; createdAt?: string | null }>;
+}): string | undefined {
+  const fromOrder = formatShortDate(raw.paidAt);
+  if (fromOrder !== "-") return fromOrder;
+
+  const paidInstallments = (raw.installments || [])
+    .filter((i) => String(i.status || "").toLowerCase() === "paid" && i.paidAt)
+    .sort((a, b) => Number(a.sequence || 0) - Number(b.sequence || 0));
+  const fromInstallment = formatShortDate(paidInstallments[0]?.paidAt);
+  if (fromInstallment !== "-") return fromInstallment;
+
+  const succeededAttempts = (raw.paymentAttempts || [])
+    .filter((a) => {
+      const s = String(a.status || "").toLowerCase();
+      return s === "succeeded" || s === "completed";
+    })
+    .map((a) => a.createdAt)
+    .filter(Boolean)
+    .sort((a, b) => new Date(a as string).getTime() - new Date(b as string).getTime());
+  const fromAttempt = formatShortDate(succeededAttempts[0]);
+  if (fromAttempt !== "-") return fromAttempt;
+
+  // Marked paid / unlocked without a paidAt stamp — still show order date rather than "Done".
+  const status = String(raw.status || "").toLowerCase();
+  const hasPaidInstallment = (raw.installments || []).some(
+    (i) => String(i.status || "").toLowerCase() === "paid",
+  );
+  if (status === "paid" || hasPaidInstallment) {
+    const fromCreated = formatShortDate(raw.createdAt);
+    if (fromCreated !== "-") return fromCreated;
+  }
+  return undefined;
+}
+
+/** Dates we actually stored. Missing steps stay "Done". */
+function cycleStepDates(order: OrderItem, cycle: OrderPreviousCycle): Record<number, string> {
+  const dates: Record<number, string> = {};
+  const invoice = invoiceForCycle(order, cycle);
+  if (invoice) {
+    const step1 =
+      resolvePaymentStepDate({
+        status: invoice.status,
+        installments: invoice.installments,
+        paymentAttempts: invoice.paymentHistory?.map((p) => ({
+          status: p.status === "completed" ? "succeeded" : p.status,
+          createdAt: p.createdAt,
+        })),
+      }) ||
+      (invoice.paymentOrOrderDate && invoice.paymentOrOrderDate !== "-"
+        ? invoice.paymentOrOrderDate
+        : undefined);
+    if (step1) dates[1] = step1;
+  }
+  const synced = formatShortDate(cycle.ingestionCompletedAt);
+  if (synced !== "-") dates[3] = synced;
+  const scored = formatShortDate(cycle.scoreCalculatedAt);
+  if (scored !== "-") dates[4] = scored;
+  const uploaded = formatShortDate(cycle.certifiedReportUploadedAt);
+  if (uploaded !== "-") dates[5] = uploaded;
+  return dates;
+}
+
+function completedStepText(stepId: number, stepDate?: string) {
+  if (stepDate) return `Completed: ${stepDate}`;
+  if (stepId === 5) return "Completed: Done & Final report not uploaded";
+  return "Completed: Done";
+}
+
+/** e.g. "1 of 2 installments paid" while an order is still pending but has a recorded payment. */
+export function installmentProgressLabel(order: Pick<OrderItem, 'status' | 'installments'>): string | null {
+  const list = order.installments || [];
+  if (list.length < 2) return null;
+  if (order.status === 'paid' || order.status === 'refunded') return null;
+  const paid = list.filter((i) => i.status === 'paid').length;
+  return paid > 0 ? `${paid} of ${list.length} installments paid` : null;
+}
+
+export function nextPendingInstallment(order: Pick<OrderItem, 'installments'>): OrderInstallmentItem | null {
+  return (order.installments || []).find((i) => i.status === 'pending') || null;
+}
+
+function buildStepDates(
+  raw: {
+    paidAt?: string | null;
+    createdAt?: string | null;
+    status?: string;
+    installments?: Array<{ status?: string; paidAt?: string | null; sequence?: number }>;
+    paymentAttempts?: Array<{ status?: string; createdAt?: string | null }>;
+  },
+  projects: OrderProjectItem[],
+): Record<number, string> {
+  const dates: Record<number, string> = {};
+  const paymentDate = resolvePaymentStepDate(raw);
+  if (paymentDate) dates[1] = paymentDate;
+  const project = projects[0];
+  const intake = formatShortDate(project?.intakeSubmittedAt);
+  if (intake !== "-" && normalizeTimelineStep(project?.timelineStep || 1) >= 3) dates[2] = intake;
+  const synced = formatShortDate(project?.ingestionCompletedAt);
+  if (synced !== "-") dates[3] = synced;
+  const scored = formatShortDate(project?.scoreCalculatedAt);
+  if (scored !== "-") dates[4] = scored;
+  const uploaded = formatShortDate(project?.certifiedReportUploadedAt);
+  if (uploaded !== "-") dates[5] = uploaded;
+  return dates;
 }
 
 function formatShortDate(value?: string | Date | null) {
@@ -147,6 +325,17 @@ function mapApiOrderToItem(raw: any): OrderItem {
   const status = String(raw.status || "pending").toLowerCase();
   const paid = status === "paid";
   const attempts = Array.isArray(raw.paymentAttempts) ? raw.paymentAttempts : [];
+  const installments: OrderInstallmentItem[] = (Array.isArray(raw.installments) ? raw.installments : []).map((i: any) => ({
+    sequence: Number(i.sequence),
+    amount: Number(i.amount || 0),
+    label: String(i.label || `Installment ${i.sequence}`),
+    dueLabel: String(i.dueLabel || ''),
+    dueDate: i.dueDate || null,
+    status: i.status,
+    paidAt: i.paidAt || null,
+    paymentAttemptId: i.paymentAttemptId || null,
+    isDue: Boolean(i.isDue),
+  }));
   const customerProjects: OrderProjectItem[] = Array.isArray(raw.customerProjects)
     ? raw.customerProjects.map((p: any) => ({
         id: p.id,
@@ -162,10 +351,20 @@ function mapApiOrderToItem(raw: any): OrderItem {
         initialReportFileName: p.initialReportFileName || null,
         certifiedReportUrl: p.certifiedReportUrl || null,
         certifiedReportFileName: p.certifiedReportFileName || null,
+        certifiedReportUploadedAt: p.certifiedReportUploadedAt || null,
+        intakeSubmittedAt: p.intakeSubmittedAt || null,
+        ingestionCompletedAt: p.ingestionCompletedAt || null,
+        scoreCalculatedAt: p.scoreCalculatedAt || null,
         isPrimary: Boolean(p.isPrimary),
+        createdAt: p.createdAt || null,
       }))
+        // Projects run one after another, so keep them in the order they were started.
+        .sort((a: OrderProjectItem, b: OrderProjectItem) => {
+          const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return ta - tb;
+        })
     : [];
-  const paidAtFormatted = formatShortDate(raw.paidAt);
   const createdFormatted = formatShortDate(raw.createdAt);
   const customerName = String(raw.customerName || "").trim();
   const orgFromOrder = String(raw.organization || raw.organizationName || "").trim();
@@ -191,8 +390,16 @@ function mapApiOrderToItem(raw: any): OrderItem {
     status,
     paymentStatus: paid ? "full" : "partial",
     orderDate: createdFormatted,
-    paymentOrOrderDate: paid && paidAtFormatted !== "-" ? paidAtFormatted : createdFormatted,
-    paymentOrOrderDateLabel: paid && raw.paidAt ? "Paid on" : "Ordered on",
+    paymentOrOrderDate:
+      resolvePaymentStepDate({
+        paidAt: raw.paidAt,
+        createdAt: raw.createdAt,
+        status,
+        installments,
+        paymentAttempts: attempts,
+      }) || createdFormatted,
+    paymentOrOrderDateLabel:
+      paid || installments.some((i) => i.status === "paid") ? "Paid on" : "Ordered on",
     dueDate: createdFormatted,
     reportSent:
       customerProjects.some((p) => p.timelineStep >= 5) ||
@@ -206,20 +413,65 @@ function mapApiOrderToItem(raw: any): OrderItem {
             : 1),
       ),
     ),
-    stepDates: raw.paidAt ? { 1: paidAtFormatted } : {},
+    stepDates: buildStepDates(
+      {
+        paidAt: raw.paidAt,
+        createdAt: raw.createdAt,
+        status,
+        installments,
+        paymentAttempts: attempts,
+      },
+      customerProjects,
+    ),
     packageName: raw.packageName,
     packageSlots: Number(raw.packageSlots || 0),
     projectsUsed: Number(raw.projectsUsed ?? customerProjects.length),
     customerProjects,
     provider: String(raw.provider || "").toLowerCase() || undefined,
+    packageType: raw.packageType,
+    updateNumber: raw.updateNumber ?? null,
+    invoiceLabel: raw.invoiceLabel || undefined,
+    previousCycles: Array.isArray(raw.previousCycles)
+      ? raw.previousCycles.map((c: any) => ({
+          id: c.id,
+          projectId: c.projectId,
+          sequence: Number(c.sequence || 0),
+          label: String(c.label || "Report"),
+          name: String(c.name || c.label || "Report"),
+          status: String(c.status || ""),
+          timelineStep: normalizeTimelineStep(Number(c.timelineStep || 1)),
+          county: c.county,
+          state: c.state,
+          year: c.year,
+          orderId: c.orderId || null,
+          frozen: c.frozen !== false,
+          hasCertifiedReport: Boolean(c.hasCertifiedReport),
+          certifiedReportFileName: c.certifiedReportFileName || null,
+          certifiedReportUploadedAt: c.certifiedReportUploadedAt || null,
+          ingestionCompletedAt: c.ingestionCompletedAt || null,
+          scoreCalculatedAt: c.scoreCalculatedAt || null,
+        }))
+      : undefined,
+    familyInvoices: Array.isArray(raw.familyInvoices)
+      ? raw.familyInvoices.map((inv: any) => ({
+          ...mapApiOrderToItem(inv),
+          invoiceLabel: String(inv.invoiceLabel || (inv.updateNumber ? `Subsequent Report ${inv.updateNumber}` : "Initial report")),
+        }))
+      : undefined,
+    installments,
     paymentHistory: attempts.map((a: any) => ({
       id: a.id,
       date: formatShortDate(a.createdAt),
+      createdAt: a.createdAt || null,
       amount: Number(a.amount || 0),
       method: a.method || (a.cardLast4 ? `Card •••• ${a.cardLast4}` : "Card (Stub)"),
-      status: a.status === "succeeded" ? "completed" : "pending",
+      status: a.status === "succeeded" ? "completed" : a.status === "refunded" ? "refunded" : "pending",
       reference: a.reference || "-",
-      type: "Full Package Payment" as const,
+      type:
+        installments.length > 1
+          ? installments.find((i) => i.paymentAttemptId === a.id)?.label || "Payment"
+          : "Full Payment",
+      attemptId: a.id,
     })),
   };
 }
@@ -370,7 +622,9 @@ function ProjectTimelineCell({
               <div className="text-[10px] text-slate-300 mt-1 leading-snug">{hoveredStep.description}</div>
               {tipCompleted && (
                 <div className="text-[10px] font-bold text-emerald-400 mt-1.5">
-                  Done{tipDoneDate ? `: ${tipDoneDate}` : ""}
+                  {hoveredStep.id === 5 && !tipDoneDate
+                    ? "Done & Final report not uploaded"
+                    : `Done${tipDoneDate ? `: ${tipDoneDate}` : ""}`}
                 </div>
               )}
               {tipCurrent && (
@@ -390,17 +644,44 @@ function ProjectTimelineCell({
   );
 }
 
-function projectLifecycleStatus(step: number): { label: string; className: string } {
-  const stepNum = normalizeTimelineStep(step);
-  if (stepNum >= TOTAL_ROADMAP_STEPS) {
-    return { label: "Completed", className: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+/**
+ * An order runs its projects one at a time: the earliest project that has not reached
+ * Final Release is the active one. When all are done, the last project is shown as completed.
+ */
+function getActiveProjectInfo(order: OrderItem): {
+  project: OrderProjectItem | null;
+  position: number;
+  total: number;
+  allDone: boolean;
+} {
+  const projects = order.customerProjects || [];
+  if (projects.length === 0) return { project: null, position: 0, total: 0, allDone: false };
+  const activeIdx = projects.findIndex((p) => normalizeTimelineStep(p.timelineStep) < TOTAL_ROADMAP_STEPS);
+  if (activeIdx === -1) {
+    return { project: projects[projects.length - 1], position: projects.length, total: projects.length, allDone: true };
   }
-  return { label: "In Progress", className: "bg-blue-50 text-blue-700 border-blue-200" };
+  return { project: projects[activeIdx], position: activeIdx + 1, total: projects.length, allDone: false };
+}
+
+const REPORT_STATUS_LABEL: Record<string, string> = {
+  INTAKE_PENDING: "Intake",
+  INTAKE_SUBMITTED: "Intake submitted",
+  CALCULATED: "Calculated",
+  IN_REVIEW: "In review",
+  PUBLISHED: "Released",
+};
+
+/** A grouped family expands to earlier reports. A standalone order expands to its projects. */
+function orderCanExpand(order: OrderItem) {
+  const isFamily = (order.familyInvoices?.length || 0) > 1;
+  if (isFamily) return (order.previousCycles?.length || 0) > 0;
+  return (order.customerProjects?.length || 0) > 0;
 }
 
 const ITEMS_PER_PAGE = 5;
 
 export default function OrdersPage() {
+  const router = useRouter();
   const currentUser = useAppStore((s) => s.currentUser);
   const isSuperAdmin = String(currentUser?.role || "").toLowerCase() === "super_admin";
   const [orders, setOrders] = React.useState<OrderItem[]>([]);
@@ -431,12 +712,13 @@ export default function OrdersPage() {
   const [refundModalOrder, setRefundModalOrder] = React.useState<OrderItem | null>(null);
   const [reportModalOrder, setReportModalOrder] = React.useState<OrderItem | null>(null);
   const [reportModalProject, setReportModalProject] = React.useState<OrderProjectItem | null>(null);
+  const [reportModalCycleId, setReportModalCycleId] = React.useState<string | null>(null);
   const [paymentHistoryModalOrder, setPaymentHistoryModalOrder] = React.useState<OrderItem | null>(null);
   const [roadmapModalOrder, setRoadmapModalOrder] = React.useState<OrderItem | null>(null);
   const [roadmapSelectedProjectId, setRoadmapSelectedProjectId] = React.useState<string | null>(null);
   const [customerProfileModalOrder, setCustomerProfileModalOrder] = React.useState<OrderItem | null>(null);
   const [isSending, setIsSending] = React.useState(false);
-  const [isMarkingPaid, setIsMarkingPaid] = React.useState(false);
+  const [isMarkingPaid, setIsMarkingPaid] = React.useState<"send" | "skip" | null>(null);
   const [isRefunding, setIsRefunding] = React.useState(false);
   const [expandedOrderIds, setExpandedOrderIds] = React.useState<Set<string>>(new Set());
   const [activeMenuOrderId, setActiveMenuOrderId] = React.useState<string | null>(null);
@@ -450,6 +732,18 @@ export default function OrdersPage() {
     project: OrderProjectItem;
   } | null>(null);
   const projectActionButtonRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+  const previousReportButtonRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+  const [previousReportMenu, setPreviousReportMenu] = React.useState<{
+    order: OrderItem;
+    cycle: OrderPreviousCycle;
+    top: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
+
+  const closePreviousReportMenu = React.useCallback(() => {
+    setPreviousReportMenu(null);
+  }, []);
 
   const closeOrderActionMenu = React.useCallback(() => {
     setActiveMenuOrderId(null);
@@ -464,6 +758,7 @@ export default function OrdersPage() {
 
   const openActionMenu = React.useCallback((orderId: string) => {
     closeProjectActionMenu();
+    closePreviousReportMenu();
     if (activeMenuOrderId === orderId) {
       closeOrderActionMenu();
       return;
@@ -483,11 +778,12 @@ export default function OrdersPage() {
       openUp,
     });
     setActiveMenuOrderId(orderId);
-  }, [activeMenuOrderId, closeOrderActionMenu, closeProjectActionMenu]);
+  }, [activeMenuOrderId, closeOrderActionMenu, closeProjectActionMenu, closePreviousReportMenu]);
 
   const openProjectActionMenu = React.useCallback(
     (order: OrderItem, project: OrderProjectItem) => {
       closeOrderActionMenu();
+      closePreviousReportMenu();
       const key = `${order.id}::${project.id}`;
       if (activeProjectMenuKey === key) {
         closeProjectActionMenu();
@@ -511,7 +807,7 @@ export default function OrdersPage() {
       setActiveProjectMenuKey(key);
       setActiveProjectMenuContext({ order, project });
     },
-    [activeProjectMenuKey, closeOrderActionMenu, closeProjectActionMenu],
+    [activeProjectMenuKey, closeOrderActionMenu, closeProjectActionMenu, closePreviousReportMenu],
   );
 
   const toggleOrderExpanded = React.useCallback((orderId: string) => {
@@ -672,27 +968,30 @@ export default function OrdersPage() {
       const result = await apiClient.sendOrderProjectReport(
         reportModalOrder.id,
         reportModalProject.id,
+        reportModalCycleId,
       );
       if (!result.success) {
         toast.error(result.message || "Failed to send scorecard report email.");
         return;
       }
 
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id !== reportModalOrder.id) return o;
-          return {
-            ...o,
-            reportSent: true,
-            timelineStep: Math.max(normalizeTimelineStep(o.timelineStep), 5),
-            customerProjects: (o.customerProjects || []).map((p) =>
-              p.id === reportModalProject.id
-                ? { ...p, timelineStep: Math.max(normalizeTimelineStep(p.timelineStep), 5) }
-                : p,
-            ),
-          };
-        }),
-      );
+      if (!reportModalCycleId) {
+        setOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== reportModalOrder.id) return o;
+            return {
+              ...o,
+              reportSent: true,
+              timelineStep: Math.max(normalizeTimelineStep(o.timelineStep), 5),
+              customerProjects: (o.customerProjects || []).map((p) =>
+                p.id === reportModalProject.id
+                  ? { ...p, timelineStep: Math.max(normalizeTimelineStep(p.timelineStep), 5) }
+                  : p,
+              ),
+            };
+          }),
+        );
+      }
 
       toast.success(
         result.message ||
@@ -700,6 +999,7 @@ export default function OrdersPage() {
       );
       setReportModalOrder(null);
       setReportModalProject(null);
+      setReportModalCycleId(null);
     } catch (err: any) {
       toast.error(err?.message || "Failed to send scorecard report email.");
     } finally {
@@ -709,15 +1009,37 @@ export default function OrdersPage() {
 
   const openReportModal = (order: OrderItem, project: OrderProjectItem) => {
     closeProjectActionMenu();
+    closePreviousReportMenu();
+    setReportModalCycleId(null);
     setReportModalOrder(order);
     setReportModalProject(project);
   };
 
-  const handleConfirmMarkPaid = async () => {
+  const openPreviousReportMenu = (order: OrderItem, cycle: OrderPreviousCycle) => {
+    closeOrderActionMenu();
+    closeProjectActionMenu();
+    if (previousReportMenu?.cycle.id === cycle.id) {
+      closePreviousReportMenu();
+      return;
+    }
+    const btn = previousReportButtonRefs.current[cycle.id];
+    const rect = btn?.getBoundingClientRect();
+    const menuHeight = 180;
+    const openUp = rect ? window.innerHeight - rect.bottom < menuHeight + 12 : false;
+    setPreviousReportMenu({
+      order,
+      cycle,
+      top: rect ? (openUp ? rect.top - 8 : rect.bottom + 8) : 80,
+      left: rect ? Math.max(12, rect.right - 224) : 12,
+      openUp,
+    });
+  };
+
+  const handleConfirmMarkPaid = async (sendInvoice: boolean) => {
     if (!markPaidModalOrder) return;
-    setIsMarkingPaid(true);
+    setIsMarkingPaid(sendInvoice ? "send" : "skip");
     try {
-      const result = await apiClient.markOrderPaid(markPaidModalOrder.id);
+      const result = await apiClient.markOrderPaid(markPaidModalOrder.id, { sendInvoice });
       if (!result.success) {
         toast.error(result.message || "Could not mark order as paid.");
         return;
@@ -726,7 +1048,7 @@ export default function OrdersPage() {
       setMarkPaidModalOrder(null);
       await refreshOrders();
     } finally {
-      setIsMarkingPaid(false);
+      setIsMarkingPaid(null);
     }
   };
 
@@ -739,7 +1061,7 @@ export default function OrdersPage() {
         toast.error(result.message || "Refund failed.");
         return;
       }
-      toast.success("Order refunded. Customer entitlement updated.");
+      toast.success("Order refunded. Client entitlement updated.");
       setRefundModalOrder(null);
       await refreshOrders();
     } finally {
@@ -754,10 +1076,10 @@ export default function OrdersPage() {
       cell: ({ row }) => {
         const order = row.original;
         const isExpanded = expandedOrderIds.has(order.id);
-        const projectCount = order.customerProjects?.length || 0;
+        const canExpand = orderCanExpand(order);
         return (
           <div className="flex items-center gap-2.5">
-            {projectCount > 0 && (
+            {canExpand && (
               <button
                 type="button"
                 onClick={() => toggleOrderExpanded(order.id)}
@@ -802,31 +1124,66 @@ export default function OrdersPage() {
       id: "contractValue",
       accessorKey: "totalAmount",
       header: "Contract Value",
-      cell: ({ row }) => (
-        <div className="text-sm font-black text-slate-900">
-          ${row.original.totalAmount.toLocaleString("en-US")}
-        </div>
-      ),
+      cell: ({ row }) => {
+        // Update number is shown under the order details; keep the badge short so it isn't truncated.
+        const name = row.original.packageName;
+        return (
+          <div className="space-y-1.5">
+            <div className="text-sm font-black text-slate-900">
+              ${row.original.totalAmount.toLocaleString("en-US")}
+            </div>
+            {name ? (
+              <span
+                className={cn(
+                  "inline-flex max-w-[160px] truncate items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border",
+                  packageBadgeClasses(name),
+                )}
+                title={name}
+              >
+                {name}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
-      id: "package",
-      accessorKey: "packageName",
-      header: "Package",
+      id: "projectTimeline",
+      header: "Active Project Timeline",
+      enableSorting: false,
+      meta: { cellClassName: "min-w-[300px]" },
       cell: ({ row }) => {
-        const name = row.original.packageName || "-";
-        if (!row.original.packageName) {
-          return <span className="text-xs font-semibold text-slate-400">-</span>;
+        const order = row.original;
+        const { project, position, total, allDone } = getActiveProjectInfo(order);
+        if (!project) {
+          const st = String(order.status || "pending");
+          const text =
+            st === "refunded" ? "Order refunded" : st === "paid" ? "No project started yet" : "Awaiting payment";
+          return <span className="text-xs font-semibold text-slate-400">{text}</span>;
         }
         return (
-          <span
-            className={cn(
-              "inline-flex max-w-[160px] truncate items-center px-2.5 py-1 rounded-full text-[11px] font-extrabold border",
-              packageBadgeClasses(name),
-            )}
-            title={name}
-          >
-            {name}
-          </span>
+          <div className="space-y-1.5 min-w-0">
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-slate-900 truncate" title={project.name}>
+                {project.name}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                <span className="text-slate-500">
+                  Project {position} of {total}
+                </span>
+                {allDone && (
+                  <span className="px-1.5 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">
+                    {total > 1 ? `All ${total} projects completed` : "Completed"}
+                  </span>
+                )}
+              </div>
+            </div>
+            <ProjectTimelineCell
+              step={project.timelineStep}
+              stepDates={order.stepDates}
+              onOpen={() => openRoadmap(order, project.id)}
+            />
+          </div>
         );
       },
     },
@@ -842,10 +1199,19 @@ export default function OrdersPage() {
         const slots = Number(order.packageSlots || 0);
         const isExpanded = expandedOrderIds.has(order.id);
         const label = slots > 0 ? `${used} / ${slots}` : `${used}`;
-        const canExpand = (order.customerProjects?.length || 0) > 0;
+        const isFamily = (order.familyInvoices?.length || 0) > 1;
+        const slotTitle = isFamily
+          ? `${used} of ${slots} subsequent reports`
+          : isExpanded
+            ? "Collapse projects"
+            : "Expand projects";
+        const canExpand = orderCanExpand(order);
         if (!canExpand) {
           return (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold border bg-slate-50 text-slate-600 border-slate-200">
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold border bg-slate-50 text-slate-600 border-slate-200"
+              title={isFamily ? slotTitle : undefined}
+            >
               <FolderOpenIcon weight="duotone" className="w-3.5 h-3.5" />
               {label}
             </span>
@@ -861,7 +1227,7 @@ export default function OrdersPage() {
                 ? "bg-sky-100 text-sky-800 border-sky-300"
                 : "bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100",
             )}
-            title={isExpanded ? "Collapse projects" : "Expand projects"}
+            title={slotTitle}
           >
             <FolderOpenIcon weight="duotone" className="w-3.5 h-3.5" />
             {label}
@@ -912,6 +1278,11 @@ export default function OrdersPage() {
               <Icon weight="duotone" className="w-3.5 h-3.5" />
               {badge.label}
             </span>
+            {installmentProgressLabel(order) && (
+              <span className="text-[11px] font-bold text-amber-700 whitespace-nowrap">
+                {installmentProgressLabel(order)}
+              </span>
+            )}
             <button
               onClick={() => {
                 setCustomerProfileModalOrder(null);
@@ -966,7 +1337,7 @@ export default function OrdersPage() {
         );
       },
     },
-  ], [expandedOrderIds, toggleOrderExpanded, openActionMenu]);
+  ], [expandedOrderIds, toggleOrderExpanded, openActionMenu, openRoadmap]);
 
   const activeMenuOrder = activeMenuOrderId
     ? orders.find((o) => o.id === activeMenuOrderId) || paginatedOrders.find((o) => o.id === activeMenuOrderId) || null
@@ -1175,14 +1546,19 @@ export default function OrdersPage() {
                   className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
                   <CheckCircleIcon weight="bold" className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Mark as paid</span>
+                  <span>
+                    {(activeMenuOrder.installments?.length || 0) > 1 && nextPendingInstallment(activeMenuOrder)
+                      ? `Mark ${nextPendingInstallment(activeMenuOrder)!.label} paid`
+                      : "Mark as paid"}
+                  </span>
                 </button>
               ) : (
                 <div className="px-3 py-2 text-[11px] text-slate-500 font-medium leading-snug">
                   Invoice / mail check - only a super admin can mark paid.
                 </div>
               )
-            ) : (
+            ) : null
+            /* Refund action temporarily disabled (kept for later):
               <button
                 onClick={() => {
                   setRefundModalOrder(activeMenuOrder);
@@ -1193,7 +1569,24 @@ export default function OrdersPage() {
                 <CurrencyDollarIcon weight="bold" className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>Refund Full Payment</span>
               </button>
-            )}
+            */}
+            {/* Refund Payments Received (partial / installment orders) - temporarily disabled:
+            {activeMenuOrder.paymentStatus === "partial" &&
+              activeMenuOrder.paidAmount > 0 &&
+              activeMenuOrder.status !== "refunded" &&
+              isSuperAdmin && (
+                <button
+                  onClick={() => {
+                    setRefundModalOrder(activeMenuOrder);
+                    closeOrderActionMenu();
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <CurrencyDollarIcon weight="bold" className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>Refund Payments Received</span>
+                </button>
+              )}
+            */}
             <button
               onClick={() => {
                 setCustomerProfileModalOrder(null);
@@ -1248,7 +1641,8 @@ export default function OrdersPage() {
             </button>
             {(() => {
               const { order, project } = activeProjectMenuContext;
-              const canResend = Boolean(project.certifiedReportUrl || project.initialReportUrl);
+              // Only the final report is emailed to customers.
+              const canResend = Boolean(project.certifiedReportUrl);
               const alreadyReleased = normalizeTimelineStep(project.timelineStep) >= TOTAL_ROADMAP_STEPS;
               return (
                 <button
@@ -1283,6 +1677,103 @@ export default function OrdersPage() {
         document.body,
       )}
 
+      {previousReportMenu && typeof document !== "undefined" && createPortal(
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={closePreviousReportMenu} />
+          <div
+            className="fixed z-[70] w-56 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 animate-in fade-in zoom-in-95 duration-150"
+            style={{
+              top: previousReportMenu.openUp ? undefined : previousReportMenu.top,
+              bottom: previousReportMenu.openUp ? window.innerHeight - previousReportMenu.top : undefined,
+              left: previousReportMenu.left,
+            }}
+          >
+            <div className="px-3 py-2 text-[10px] font-extrabold text-slate-400 uppercase tracking-wider border-b border-slate-100 mb-1">
+              Report actions
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const { cycle } = previousReportMenu;
+                closePreviousReportMenu();
+                router.push(`/projects/${cycle.projectId}/data?cycle=${cycle.id}`);
+              }}
+              className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"
+            >
+              <FolderOpenIcon weight="duotone" className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>Open</span>
+            </button>
+            {(() => {
+              const { order, cycle } = previousReportMenu;
+              const canResend = Boolean(cycle.hasCertifiedReport);
+              return (
+                <button
+                  type="button"
+                  disabled={!canResend}
+                  title={
+                    canResend
+                      ? "Email the certified PDF for this report"
+                      : "Upload a certified report on this report before resending"
+                  }
+                  onClick={() => {
+                    if (!canResend) return;
+                    const invoice = invoiceForCycle(order, cycle);
+                    closePreviousReportMenu();
+                    setReportModalCycleId(cycle.frozen === false ? null : cycle.id);
+                    setReportModalOrder(invoice || { ...order, id: cycle.orderId || order.id, familyInvoices: undefined });
+                    setReportModalProject({
+                      id: cycle.projectId,
+                      name: cycle.name,
+                      status: cycle.status,
+                      timelineStep: cycle.timelineStep,
+                      certifiedReportUrl: "saved",
+                      certifiedReportFileName: cycle.certifiedReportFileName,
+                    });
+                  }}
+                  className={cn(
+                    "w-full text-left px-3 py-2 text-xs font-semibold rounded-xl flex items-center gap-2.5 transition-colors",
+                    canResend
+                      ? "text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 cursor-pointer"
+                      : "text-slate-400 cursor-not-allowed opacity-60",
+                  )}
+                >
+                  <EnvelopeSimpleIcon
+                    weight="duotone"
+                    className={cn("w-4 h-4 shrink-0", canResend ? "text-emerald-600" : "text-slate-400")}
+                  />
+                  <span>Resend Report</span>
+                </button>
+              );
+            })()}
+            {(() => {
+              const invoice = invoiceForCycle(previousReportMenu.order, previousReportMenu.cycle);
+              return (
+                <button
+                  type="button"
+                  disabled={!invoice}
+                  title={invoice ? `${invoice.invoiceLabel || "Invoice"} · ${invoice.orderNumber}` : "No invoice is linked to this report"}
+                  onClick={() => {
+                    if (!invoice) return;
+                    closePreviousReportMenu();
+                    setPaymentHistoryModalOrder({ ...invoice, familyInvoices: undefined });
+                  }}
+                  className={cn(
+                    "w-full text-left px-3 py-2 text-xs font-semibold rounded-xl flex items-center gap-2.5 transition-colors border-t border-slate-100 mt-1 pt-2",
+                    invoice
+                      ? "text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                      : "text-slate-400 cursor-not-allowed opacity-60",
+                  )}
+                >
+                  <ReceiptIcon weight="duotone" className={cn("w-4 h-4 shrink-0", invoice ? "text-[#B5111B]" : "text-slate-400")} />
+                  <span>View Invoice</span>
+                </button>
+              );
+            })()}
+          </div>
+        </>,
+        document.body,
+      )}
+
       {/* Toolbar + shared DataTable (no outer card — DataTable has its own chrome) */}
       <div className="space-y-3 sm:space-y-4">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 sm:gap-4">
@@ -1291,7 +1782,7 @@ export default function OrdersPage() {
             <MagnifyingGlassIcon weight="bold" className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by Customer, County, State or Project..."
+              placeholder="Search by Client, County, State or Project..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-9 py-2 text-sm rounded-xl border border-slate-200 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary shadow-2xs transition-all"
@@ -1313,8 +1804,10 @@ export default function OrdersPage() {
               { id: "all" as const, label: `All (${metrics.totalCount})`, active: "bg-[#B5111B] text-white", idle: "text-slate-600 hover:bg-slate-50" },
               { id: "pending" as const, label: `Pending (${metrics.pendingCount})`, active: "bg-amber-500 text-white", idle: "text-slate-600 hover:bg-amber-50 hover:text-amber-700" },
               { id: "paid" as const, label: `Paid (${metrics.paidCount})`, active: "bg-emerald-600 text-white", idle: "text-slate-600 hover:bg-emerald-50 hover:text-emerald-700" },
-              { id: "failed" as const, label: `Failed (${metrics.failedCount})`, active: "bg-rose-700 text-white", idle: "text-slate-600 hover:bg-rose-50 hover:text-rose-700" },
-              { id: "refunded" as const, label: `Refunded (${metrics.refundedCount})`, active: "bg-slate-700 text-white", idle: "text-slate-600 hover:bg-slate-100" },
+              // Failed filter temporarily disabled:
+              // { id: "failed" as const, label: `Failed (${metrics.failedCount})`, active: "bg-rose-700 text-white", idle: "text-slate-600 hover:bg-rose-50 hover:text-rose-700" },
+              // Refunded filter temporarily disabled (refunds are off for now):
+              // { id: "refunded" as const, label: `Refunded (${metrics.refundedCount})`, active: "bg-slate-700 text-white", idle: "text-slate-600 hover:bg-slate-100" },
             ]).map((tab) => (
               <button
                 key={tab.id}
@@ -1355,7 +1848,132 @@ export default function OrdersPage() {
           getRowId={(row) => row.id}
           expandedRowIds={expandedOrderIds}
           renderExpandedRow={(order) => {
+            if ((order.familyInvoices?.length || 0) > 1) {
+              const cycles = order.previousCycles || [];
+              return (
+                <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50/90 border-t border-slate-100">
+                  <div className="flex items-center gap-2 mb-3">
+                    <FolderOpenIcon weight="duotone" className="w-4 h-4 text-slate-500" />
+                    <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                      Earlier reports ({cycles.length})
+                    </h4>
+                  </div>
+                  {cycles.length === 0 ? (
+                    <p className="text-xs text-slate-500 font-medium py-3">
+                      No earlier reports yet. Invoices stay in Payment History.
+                    </p>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-2xs">
+                      <table className="w-full table-fixed text-left text-xs min-w-[640px]">
+                        <colgroup>
+                          <col className="w-[5%]" />
+                          <col className="w-[32%]" />
+                          <col className="w-[51%]" />
+                          <col className="w-[12%]" />
+                        </colgroup>
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500 font-extrabold">
+                            <th className="px-3 py-2.5">#</th>
+                            <th className="px-3 py-2.5">Report</th>
+                            <th className="px-3 py-2.5">Project timeline</th>
+                            <th className="px-3 py-2.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cycles.map((cycle, idx) => {
+                            const countyLabel = cycle.county || "";
+                            const stateLabel = cycle.state || "";
+                            const locationLine = [countyLabel, stateLabel].filter(Boolean).join(", ") || "-";
+                            const statusLabel = REPORT_STATUS_LABEL[cycle.status] || cycle.status || "Released";
+                            return (
+                              <tr key={cycle.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/80">
+                                <td className="px-3 py-2.5 text-slate-400 font-bold align-middle">{idx + 1}</td>
+                                <td className="px-3 py-2.5 align-middle">
+                                  <div className="font-extrabold text-slate-900 text-sm leading-snug truncate" title={cycle.name}>
+                                    {cycle.name}
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span className="inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                      {statusLabel}
+                                    </span>
+                                    {cycle.year != null && (
+                                      <span className="inline-flex px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">
+                                        {cycle.year}
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 min-w-0">
+                                      <MapPinIcon weight="duotone" className="w-3 h-3 text-slate-400 shrink-0" />
+                                      <span className="truncate">
+                                        <span className="text-[#B5111B] font-bold">{countyLabel || locationLine}</span>
+                                        {countyLabel && stateLabel ? (
+                                          <span className="text-slate-400"> · {stateLabel}</span>
+                                        ) : null}
+                                      </span>
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5 align-middle">
+                                  <ProjectTimelineCell
+                                    step={cycle.timelineStep}
+                                    stepDates={cycleStepDates(order, cycle)}
+                                    onOpen={() => {
+                                      const invoice = invoiceForCycle(order, cycle);
+                                      const source = invoice || order;
+                                      openRoadmap(
+                                        {
+                                          ...source,
+                                          familyInvoices: undefined,
+                                          customerName: order.customerName,
+                                          customerEmail: order.customerEmail,
+                                          countyOrState: [cycle.county, cycle.state].filter(Boolean).join(", ") || order.countyOrState,
+                                          packageName: invoice?.packageName || cycle.label,
+                                          packageSlots: 1,
+                                          projectsUsed: 1,
+                                          timelineStep: cycle.timelineStep,
+                                          stepDates: cycleStepDates(order, cycle),
+                                          customerProjects: [
+                                            {
+                                              id: cycle.id,
+                                              name: cycle.name,
+                                              status: cycle.status,
+                                              year: cycle.year ?? undefined,
+                                              county: cycle.county,
+                                              state: cycle.state,
+                                              timelineStep: cycle.timelineStep,
+                                              isPrimary: true,
+                                            },
+                                          ],
+                                        },
+                                        cycle.id,
+                                      );
+                                    }}
+                                  />
+                                </td>
+                                <td className="px-3 py-2.5 text-right align-middle">
+                                  <button
+                                    type="button"
+                                    ref={(el) => {
+                                      previousReportButtonRefs.current[cycle.id] = el;
+                                    }}
+                                    onClick={() => openPreviousReportMenu(order, cycle)}
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-white text-slate-600 hover:text-slate-900 cursor-pointer"
+                                    title="Report actions"
+                                  >
+                                    <DotsThreeVerticalIcon weight="bold" className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            }
             const projects = order.customerProjects || [];
+            const { project: activeProject, allDone: allProjectsDone } = getActiveProjectInfo(order);
             return (
               <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50/90 border-t border-slate-100">
                 <div className="flex items-center gap-2 mb-3">
@@ -1366,7 +1984,7 @@ export default function OrdersPage() {
                 </div>
                 {projects.length === 0 ? (
                   <p className="text-xs text-slate-500 font-medium py-3">
-                    No projects linked to this customer yet.
+                    No projects linked to this client yet.
                   </p>
                 ) : (
                   <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto shadow-2xs">
@@ -1381,20 +1999,29 @@ export default function OrdersPage() {
                         <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-500 font-extrabold">
                           <th className="px-3 py-2.5">#</th>
                           <th className="px-3 py-2.5">Project</th>
-                          <th className="px-3 py-2.5">Customer Timeline</th>
+                          <th className="px-3 py-2.5">Client Timeline</th>
                           <th className="px-3 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
                         {projects.map((p, idx) => {
-                          const life = projectLifecycleStatus(p.timelineStep);
+                          const isDone = normalizeTimelineStep(p.timelineStep) >= TOTAL_ROADMAP_STEPS;
+                          const isActive = !allProjectsDone && p.id === activeProject?.id;
+                          const life = isDone
+                            ? { label: "Completed", className: "bg-emerald-50 text-emerald-700 border-emerald-200" }
+                            : isActive
+                              ? { label: "Active", className: "bg-blue-50 text-blue-700 border-blue-200" }
+                              : { label: "Queued", className: "bg-slate-100 text-slate-600 border-slate-200" };
                           const countyLabel = p.county || "";
                           const stateLabel = p.state || "";
                           const locationLine = [countyLabel, stateLabel].filter(Boolean).join(", ") || "-";
                           return (
                             <tr
                               key={p.id}
-                              className="border-b border-slate-100 last:border-0 hover:bg-slate-50/80"
+                              className={cn(
+                                "border-b border-slate-100 last:border-0 hover:bg-slate-50/80",
+                                isActive && "bg-sky-50/70 hover:bg-sky-50",
+                              )}
                             >
                               <td className="px-3 py-2.5 text-slate-400 font-bold align-middle">{idx + 1}</td>
                               <td className="px-3 py-2.5 align-middle">
@@ -1475,7 +2102,7 @@ export default function OrdersPage() {
       {markPaidModalOrder && (
         <Modal
           isOpen={!!markPaidModalOrder}
-          onClose={() => !isMarkingPaid && setMarkPaidModalOrder(null)}
+          onClose={() => isMarkingPaid === null && setMarkPaidModalOrder(null)}
           title="Confirm Payment Received"
           className="max-w-md w-[94%] sm:w-full rounded-2xl sm:rounded-3xl"
         >
@@ -1485,9 +2112,18 @@ export default function OrdersPage() {
                 <CheckCircleIcon weight="duotone" className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-sm font-bold text-slate-900">Record offline payment?</div>
+                <div className="text-sm font-bold text-slate-900">
+                  {nextPendingInstallment(markPaidModalOrder) && (markPaidModalOrder.installments?.length || 0) > 1
+                    ? `Record ${nextPendingInstallment(markPaidModalOrder)!.label}?`
+                    : "Record offline payment?"}
+                </div>
                 <div className="text-xs text-emerald-800 font-semibold">
-                  Invoice / mail check - unlocks the customer package
+                  Invoice / mail check
+                  {(markPaidModalOrder.installments?.length || 0) > 1 && markPaidModalOrder.paidAmount <= 0
+                    ? " - unlocks the client project"
+                    : (markPaidModalOrder.installments?.length || 0) > 1
+                      ? " - releases the final report"
+                      : " - unlocks the client package"}
                 </div>
               </div>
             </div>
@@ -1498,7 +2134,7 @@ export default function OrdersPage() {
                 <span className="font-bold text-slate-900">{markPaidModalOrder.orderNumber}</span>
               </div>
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Customer</span>
+                <span className="text-slate-500 font-medium">Client</span>
                 <span className="font-bold text-slate-900 text-right max-w-[60%] truncate">
                   {markPaidModalOrder.customerName}
                 </span>
@@ -1526,34 +2162,44 @@ export default function OrdersPage() {
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 font-medium">Amount received</span>
                 <span className="font-extrabold text-emerald-700 text-sm">
-                  ${markPaidModalOrder.totalAmount.toLocaleString("en-US")}
+                  ${(nextPendingInstallment(markPaidModalOrder)?.amount ?? markPaidModalOrder.totalAmount).toLocaleString("en-US")}
                 </span>
               </div>
             </div>
 
             <p className="text-xs text-slate-500 text-center leading-relaxed">
-              Confirm only after the check or invoice payment has cleared. This cannot be undone
-              without a full refund.
+              Confirm only after the payment has cleared. Confirm records it without emailing the
+              client. Confirm and send invoice also emails the paid invoice (PDF). This cannot be
+              undone without a full refund.
             </p>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={isMarkingPaid}
+                disabled={isMarkingPaid !== null}
                 onClick={() => setMarkPaidModalOrder(null)}
                 className="text-xs font-bold cursor-pointer rounded-xl border-slate-300"
               >
                 Cancel
               </Button>
               <Button
+                variant="outline"
                 size="sm"
-                onClick={handleConfirmMarkPaid}
-                disabled={isMarkingPaid}
+                onClick={() => void handleConfirmMarkPaid(false)}
+                disabled={isMarkingPaid !== null}
+                className="text-xs font-bold cursor-pointer rounded-xl border-slate-300"
+              >
+                {isMarkingPaid === "skip" ? "Recording…" : "Confirm"}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void handleConfirmMarkPaid(true)}
+                disabled={isMarkingPaid !== null}
                 className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer shadow-xs rounded-xl flex items-center gap-1.5"
               >
                 <CheckCircleIcon weight="bold" className="w-3.5 h-3.5" />
-                <span>{isMarkingPaid ? "Recording…" : "Confirm payment received"}</span>
+                <span>{isMarkingPaid === "send" ? "Recording…" : "Confirm and send invoice"}</span>
               </Button>
             </div>
           </div>
@@ -1576,7 +2222,7 @@ export default function OrdersPage() {
               <div>
                 <div className="text-sm font-bold text-slate-900">Refund this order?</div>
                 <div className="text-xs text-rose-800 font-semibold">
-                  Revokes package access for this customer
+                  Revokes package access for this client
                 </div>
               </div>
             </div>
@@ -1587,7 +2233,7 @@ export default function OrdersPage() {
                 <span className="font-bold text-slate-900">{refundModalOrder.orderNumber}</span>
               </div>
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Customer</span>
+                <span className="text-slate-500 font-medium">Client</span>
                 <span className="font-bold text-slate-900 text-right max-w-[60%] truncate">
                   {refundModalOrder.customerName}
                 </span>
@@ -1651,14 +2297,14 @@ export default function OrdersPage() {
               </div>
               <div>
                 <div className="text-sm font-bold text-slate-900">Send Payment Reminder Email?</div>
-                <div className="text-xs text-amber-800 font-semibold">Outstanding balance notice to customer</div>
+                <div className="text-xs text-amber-800 font-semibold">Outstanding balance notice to client</div>
               </div>
             </div>
 
             {/* Details Summary Card */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2 text-xs">
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Customer Name:</span>
+                <span className="text-slate-500 font-medium">Client Name:</span>
                 <span className="font-bold text-slate-900">{reminderModalOrder.customerName}</span>
               </div>
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
@@ -1716,6 +2362,7 @@ export default function OrdersPage() {
           onClose={() => {
             setReportModalOrder(null);
             setReportModalProject(null);
+            setReportModalCycleId(null);
           }}
           title="Confirm Deliver Scorecard Report"
           className="max-w-md w-[94%] sm:w-full rounded-2xl sm:rounded-3xl"
@@ -1739,7 +2386,7 @@ export default function OrdersPage() {
 
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2 text-xs">
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
-                <span className="text-slate-500 font-medium">Customer Name:</span>
+                <span className="text-slate-500 font-medium">Client Name:</span>
                 <span className="font-bold text-slate-900">{reportModalOrder.customerName}</span>
               </div>
               <div className="flex justify-between items-center pb-2 border-b border-slate-200/60">
@@ -1777,6 +2424,7 @@ export default function OrdersPage() {
                 onClick={() => {
                   setReportModalOrder(null);
                   setReportModalProject(null);
+                  setReportModalCycleId(null);
                 }}
                 className="text-xs font-bold cursor-pointer rounded-xl border-slate-300"
               >
@@ -1802,6 +2450,29 @@ export default function OrdersPage() {
         const remainingDue =
           paymentHistoryModalOrder.totalAmount - paymentHistoryModalOrder.paidAmount;
         const closePaymentHistory = () => setPaymentHistoryModalOrder(null);
+        const invoices =
+          (paymentHistoryModalOrder.familyInvoices?.length || 0) > 0
+            ? paymentHistoryModalOrder.familyInvoices!
+            : [paymentHistoryModalOrder];
+        const isMultiInvoice = invoices.length > 1;
+        const invoicesWithSchedule = invoices.filter(
+          (inv) => (inv.installments?.length || 0) > 0,
+        );
+        const allTransactions = invoices
+          .flatMap((inv) =>
+            (inv.paymentHistory || []).map((txn) => ({ inv, txn })),
+          )
+          .sort((a, b) => {
+            const ta = a.txn.createdAt ? new Date(a.txn.createdAt).getTime() : 0;
+            const tb = b.txn.createdAt ? new Date(b.txn.createdAt).getTime() : 0;
+            return tb - ta;
+          });
+        const orderRangeLabel = isMultiInvoice
+          ? `${invoices.length} invoices (${invoices[0].orderNumber} – ${invoices[invoices.length - 1].orderNumber})`
+          : paymentHistoryModalOrder.orderNumber;
+        const isPaidInFull =
+          paymentHistoryModalOrder.status !== "refunded" &&
+          (paymentHistoryModalOrder.paymentStatus === "full" || remainingDue <= 0);
 
         return (
           <div className="fixed inset-0 z-50 overflow-hidden">
@@ -1822,7 +2493,7 @@ export default function OrdersPage() {
                         Payment History & Transactions
                       </h3>
                       <p className="text-xs text-slate-500 font-medium truncate">
-                        {paymentHistoryModalOrder.orderNumber}
+                        {orderRangeLabel}
                         {paymentHistoryModalOrder.organization
                           ? ` · ${paymentHistoryModalOrder.organization}`
                           : ""}
@@ -1843,7 +2514,9 @@ export default function OrdersPage() {
                   <div className="p-4 bg-slate-900 text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
                     <div className="min-w-0">
                       <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-                        Order: {paymentHistoryModalOrder.orderNumber}
+                        {isMultiInvoice
+                          ? `${invoices.length} Invoices · Active: ${paymentHistoryModalOrder.orderNumber}`
+                          : `Order: ${paymentHistoryModalOrder.orderNumber}`}
                       </div>
                       <div className="text-sm font-extrabold text-white truncate">
                         {paymentHistoryModalOrder.projectName}
@@ -1856,13 +2529,18 @@ export default function OrdersPage() {
                       </div>
                     </div>
                     <div className="shrink-0">
-                      {paymentHistoryModalOrder.paymentStatus === "full" ? (
+                      {paymentHistoryModalOrder.status === "refunded" ? (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-slate-500/20 text-slate-200 border border-slate-500/30">
+                          <ReceiptIcon weight="duotone" className="w-3.5 h-3.5" /> Refunded
+                        </span>
+                      ) : isPaidInFull ? (
                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                           <CheckCircleIcon weight="duotone" className="w-3.5 h-3.5" /> Paid in Full
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                          <ClockIcon weight="duotone" className="w-3.5 h-3.5" /> Awaiting Payment
+                          <ClockIcon weight="duotone" className="w-3.5 h-3.5" />{" "}
+                          {installmentProgressLabel(paymentHistoryModalOrder) || "Awaiting Payment"}
                         </span>
                       )}
                     </div>
@@ -1889,11 +2567,83 @@ export default function OrdersPage() {
                     </div>
                   </div>
 
+                  {invoicesWithSchedule.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-slate-700 flex items-center justify-between gap-2">
+                        <span>Payment Schedule</span>
+                        {isMultiInvoice && (
+                          <span className="text-[11px] text-slate-400 font-normal shrink-0">
+                            {invoices.length} invoices
+                          </span>
+                        )}
+                      </div>
+                      <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white divide-y divide-slate-200">
+                        {invoicesWithSchedule.map((inv) => {
+                          const invInstallments = inv.installments!;
+                          return (
+                            <div key={inv.id}>
+                              {isMultiInvoice && (
+                                <div className="px-3.5 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-extrabold text-slate-800">
+                                    {inv.invoiceLabel || "Invoice"} · {inv.orderNumber}
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-slate-500">
+                                    ${inv.paidAmount.toLocaleString("en-US")} paid of ${inv.totalAmount.toLocaleString("en-US")}
+                                  </span>
+                                </div>
+                              )}
+                              <ul className="divide-y divide-slate-100">
+                                {invInstallments.map((i) => (
+                                  <li
+                                    key={`${inv.id}-${i.sequence}`}
+                                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-slate-900">
+                                        {invInstallments.length > 1 ? i.label : "Payment"} ·{" "}
+                                        ${i.amount.toLocaleString("en-US")}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500">
+                                        {i.status === "paid"
+                                          ? `Paid ${formatShortDate(i.paidAt)}`
+                                          : `${i.dueLabel}${i.dueDate ? ` · ${formatShortDate(i.dueDate)}` : ""}`}
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={cn(
+                                        "px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0",
+                                        i.status === "paid"
+                                          ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                                          : i.status === "refunded"
+                                            ? "bg-slate-100 text-slate-700 border-slate-200"
+                                            : i.isDue
+                                              ? "bg-amber-100 text-amber-800 border-amber-200"
+                                              : "bg-slate-50 text-slate-600 border-slate-200",
+                                      )}
+                                    >
+                                      {i.status === "paid"
+                                        ? "Paid"
+                                        : i.status === "refunded"
+                                          ? "Refunded"
+                                          : i.isDue
+                                            ? "Due"
+                                            : "Upcoming"}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-slate-700 flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5">
                         <ReceiptIcon weight="duotone" className="w-4 h-4 text-blue-600" />
-                        Transaction History ({paymentHistoryModalOrder.paymentHistory?.length || 0})
+                        Transaction History ({allTransactions.length})
                       </span>
                       <span className="text-[11px] text-slate-400 font-normal shrink-0">All amounts in USD</span>
                     </div>
@@ -1906,19 +2656,19 @@ export default function OrdersPage() {
                             <th className="px-3.5 py-2.5">Type & Method</th>
                             <th className="px-3.5 py-2.5 text-right">Amount</th>
                             <th className="px-3.5 py-2.5 text-center">Status</th>
-                            <th className="px-3.5 py-2.5 text-right">Receipt</th>
+                            <th className="px-3.5 py-2.5 text-right">Invoice</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {(paymentHistoryModalOrder.paymentHistory || []).length === 0 ? (
+                          {allTransactions.length === 0 ? (
                             <tr>
                               <td colSpan={5} className="px-3.5 py-8 text-center text-slate-500 font-medium">
                                 No payment transactions yet.
                               </td>
                             </tr>
                           ) : (
-                            (paymentHistoryModalOrder.paymentHistory || []).map((txn) => (
-                              <tr key={txn.id} className="hover:bg-slate-50/80 transition-colors">
+                            allTransactions.map(({ inv, txn }) => (
+                              <tr key={`${inv.id}-${txn.id}`} className="hover:bg-slate-50/80 transition-colors">
                                 <td className="px-3.5 py-3 align-middle">
                                   <div className="font-bold text-slate-900">{txn.date}</div>
                                   <div className="text-[10px] font-mono text-slate-400">
@@ -1927,40 +2677,49 @@ export default function OrdersPage() {
                                 </td>
                                 <td className="px-3.5 py-3 align-middle">
                                   <div className="font-bold text-slate-800">{txn.type}</div>
+                                  {isMultiInvoice && (
+                                    <div className="text-[10px] font-semibold text-slate-600">
+                                      {inv.invoiceLabel || "Invoice"} · {inv.orderNumber}
+                                    </div>
+                                  )}
                                   <div className="text-[10px] text-slate-500">{txn.method}</div>
                                 </td>
-                                <td className="px-3.5 py-3 align-middle text-right font-extrabold text-emerald-700">
-                                  +${txn.amount.toLocaleString("en-US")}
+                                <td
+                                  className={cn(
+                                    "px-3.5 py-3 align-middle text-right font-extrabold",
+                                    txn.status === "refunded" ? "text-slate-600" : "text-emerald-700",
+                                  )}
+                                >
+                                  {txn.status === "refunded" ? "-" : "+"}${txn.amount.toLocaleString("en-US")}
                                 </td>
                                 <td className="px-3.5 py-3 align-middle text-center">
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                    <CheckIcon weight="bold" className="w-2.5 h-2.5" />
-                                    Completed
-                                  </span>
+                                  {txn.status === "completed" ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      <CheckIcon weight="bold" className="w-2.5 h-2.5" />
+                                      Completed
+                                    </span>
+                                  ) : txn.status === "refunded" ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                      Refunded
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                      Pending
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="px-3.5 py-3 align-middle text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void printPaymentReceipt({
-                                        date: txn.date,
-                                        orderId: paymentHistoryModalOrder.id,
-                                        attemptId: txn.id,
-                                        id: txn.id,
-                                        orderNumber: paymentHistoryModalOrder.orderNumber,
-                                        packageName: paymentHistoryModalOrder.packageName,
-                                        method: txn.method,
-                                        reference: txn.reference,
-                                        status: txn.status === "completed" ? "succeeded" : txn.status,
-                                        amount: txn.amount,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
-                                    title="Download Payment Receipt PDF"
-                                  >
-                                    <ReceiptIcon weight="duotone" className="w-3 h-3 text-slate-500" />
-                                    <span>PDF</span>
-                                  </button>
+                                  {txn.status === "completed" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void downloadPaidInvoicePdf(inv.id, inv.orderNumber, txn.attemptId)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
+                                      title="Download Invoice PDF"
+                                    >
+                                      <ReceiptIcon weight="duotone" className="w-3 h-3 text-slate-500" />
+                                      <span>Invoice PDF</span>
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             ))
@@ -1972,7 +2731,11 @@ export default function OrdersPage() {
                 </div>
 
                 <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                  {paymentHistoryModalOrder.paymentStatus === "partial" ? (
+                  {paymentHistoryModalOrder.status === "refunded" ? (
+                    <span className="text-xs font-semibold text-slate-600 flex items-center gap-1 flex-1">
+                      <ReceiptIcon weight="duotone" className="w-4 h-4 text-slate-500" /> Order Refunded
+                    </span>
+                  ) : paymentHistoryModalOrder.paymentStatus === "partial" ? (
                     <Button
                       size="sm"
                       onClick={() => {
@@ -2039,7 +2802,7 @@ export default function OrdersPage() {
                       <ClockIcon weight="duotone" className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="text-base font-extrabold text-slate-900 leading-tight">Customer Roadmap</h3>
+                      <h3 className="text-base font-extrabold text-slate-900 leading-tight">Client Roadmap</h3>
                       <p className="text-xs text-slate-500 font-medium">Per-project 5-step journey</p>
                     </div>
                   </div>
@@ -2180,7 +2943,7 @@ export default function OrdersPage() {
                               <ClockIcon weight="duotone" className="w-3 h-3 shrink-0 opacity-80" />
                               <span>
                                 {isCompleted
-                                  ? `Completed: ${stepDate || "Done"}`
+                                  ? completedStepText(step.id, stepDate)
                                   : isCurrent
                                     ? `Active: ${stepDate || "In Progress"}`
                                     : `Scheduled`}
@@ -2194,7 +2957,7 @@ export default function OrdersPage() {
 
                   {!selected && projects.length === 0 && (
                     <p className="text-xs text-slate-500 font-medium text-center py-6">
-                      No projects for this customer yet. Timeline will appear when a project is created.
+                      No projects for this client yet. Timeline will appear when a project is created.
                     </p>
                   )}
                 </div>
@@ -2308,7 +3071,9 @@ export default function OrdersPage() {
                       <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-0.5">
                         <span className="text-slate-400 block text-[10px] font-extrabold uppercase tracking-wider">Payment Status</span>
                         <span className={cn("font-black text-xs inline-flex items-center gap-1", customerProfileModalOrder.paymentStatus === 'full' ? "text-emerald-700" : "text-amber-700")}>
-                          {customerProfileModalOrder.paymentStatus === 'full' ? 'Paid in Full' : 'Awaiting Payment'}
+                          {customerProfileModalOrder.paymentStatus === 'full'
+                            ? 'Paid in Full'
+                            : installmentProgressLabel(customerProfileModalOrder) || 'Awaiting Payment'}
                         </span>
                       </div>
                     </div>
@@ -2368,7 +3133,7 @@ export default function OrdersPage() {
                     }}
                     className="bg-[#B5111B] hover:bg-[#8F0D15] text-white rounded-xl text-xs font-bold flex-1"
                   >
-                    Contact Customer
+                    Contact Client
                   </Button>
                 </div>
 

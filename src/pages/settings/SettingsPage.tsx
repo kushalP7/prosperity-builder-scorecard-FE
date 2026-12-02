@@ -12,7 +12,6 @@ import {
   CreditCardIcon,
   ClockIcon,
   CheckCircleIcon,
-  CalendarBlankIcon,
   CurrencyDollarIcon,
   ShieldCheckIcon,
   BellIcon,
@@ -97,184 +96,6 @@ function BrandRedSelect({ value, onChange, options, className }: BrandRedSelectP
   );
 }
 
-interface BrandRedDatePickerProps {
-  value: string;
-  onChange: (value: string) => void;
-  className?: string;
-}
-
-function BrandRedDatePicker({ value, onChange, className }: BrandRedDatePickerProps) {
-  const [isOpen, setIsOpen] = React.useState(false);
-
-  // Parse initial date or default to 2026-10-24
-  const parsedDate = React.useMemo(() => {
-    if (!value) return new Date(2026, 9, 24);
-    const parts = value.split("-");
-    if (parts.length === 3) {
-      return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    }
-    return new Date();
-  }, [value]);
-
-  const [currentViewDate, setCurrentViewDate] = React.useState(parsedDate);
-
-  React.useEffect(() => {
-    setCurrentViewDate(parsedDate);
-  }, [parsedDate]);
-
-  const viewYear = currentViewDate.getFullYear();
-  const viewMonth = currentViewDate.getMonth();
-
-  const monthNames = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December"
-  ];
-
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
-
-  const handlePrevMonth = () => {
-    setCurrentViewDate(new Date(viewYear, viewMonth - 1, 1));
-  };
-
-  const handleNextMonth = () => {
-    setCurrentViewDate(new Date(viewYear, viewMonth + 1, 1));
-  };
-
-  const handleSelectDay = (day: number) => {
-    const mm = String(viewMonth + 1).padStart(2, "0");
-    const dd = String(day).padStart(2, "0");
-    const dateStr = `${viewYear}-${mm}-${dd}`;
-    onChange(dateStr);
-    setIsOpen(false);
-  };
-
-  const handleSetToday = () => {
-    const today = new Date();
-    const mm = String(today.getMonth() + 1).padStart(2, "0");
-    const dd = String(today.getDate()).padStart(2, "0");
-    const dateStr = `${today.getFullYear()}-${mm}-${dd}`;
-    onChange(dateStr);
-    setCurrentViewDate(today);
-    setIsOpen(false);
-  };
-
-  const handleClear = () => {
-    onChange("");
-    setIsOpen(false);
-  };
-
-  const selectedDay = parsedDate.getFullYear() === viewYear && parsedDate.getMonth() === viewMonth ? parsedDate.getDate() : null;
-
-  return (
-    <div className={cn("relative w-full", isOpen && "z-50")}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={cn(
-          "w-full rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100/80 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B5111B]/30 focus:border-[#B5111B] cursor-pointer transition-all flex items-center justify-between shadow-2xs group",
-          isOpen && "ring-2 ring-[#B5111B]/30 border-[#B5111B] bg-white",
-          className
-        )}
-      >
-        <span>{value || "Select Date..."}</span>
-        <CalendarBlankIcon weight="duotone" className="w-4 h-4 text-slate-400 group-hover:text-[#B5111B] transition-colors shrink-0 ml-2" />
-      </button>
-
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-transparent"
-          onClick={() => setIsOpen(false)}
-        />
-      )}
-
-      {isOpen && (
-        <div className="absolute left-0 top-full mt-1.5 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-4 z-50 animate-in fade-in zoom-in-95 duration-150 space-y-3">
-          {/* Header Month & Navigation */}
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-            <div className="font-extrabold text-xs text-slate-900">
-              {monthNames[viewMonth]}, {viewYear}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                className="w-6 h-6 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100 text-slate-600 font-bold transition-colors cursor-pointer"
-              >
-                &lsaquo;
-              </button>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                className="w-6 h-6 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100 text-slate-600 font-bold transition-colors cursor-pointer"
-              >
-                &rsaquo;
-              </button>
-            </div>
-          </div>
-
-          {/* Days of Week Header */}
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 uppercase">
-            <span>Su</span>
-            <span>Mo</span>
-            <span>Tu</span>
-            <span>We</span>
-            <span>Th</span>
-            <span>Fr</span>
-            <span>Sa</span>
-          </div>
-
-          {/* Date Grid */}
-          <div className="grid grid-cols-7 gap-1 text-center text-xs">
-            {Array.from({ length: firstDayOfWeek }).map((_, i) => (
-              <div key={`empty-${i}`} className="w-8 h-8" />
-            ))}
-
-            {Array.from({ length: daysInMonth }).map((_, i) => {
-              const day = i + 1;
-              const isSelected = selectedDay === day;
-
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  onClick={() => handleSelectDay(day)}
-                  className={cn(
-                    "w-8 h-8 rounded-lg font-bold flex items-center justify-center transition-all cursor-pointer",
-                    isSelected
-                      ? "bg-[#B5111B] text-white shadow-xs"
-                      : "hover:bg-slate-100 text-slate-700"
-                  )}
-                >
-                  {day}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Footer Today & Clear */}
-          <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11px]">
-            <button
-              type="button"
-              onClick={handleSetToday}
-              className="font-bold text-[#B5111B] hover:underline cursor-pointer"
-            >
-              Set Today
-            </button>
-            <button
-              type="button"
-              onClick={handleClear}
-              className="font-semibold text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function SettingsPage() {
   const { settings, updateSettings, fetchSettings } = useAppStore()
   const [isSaving, setIsSaving] = React.useState(false)
@@ -283,9 +104,9 @@ export default function SettingsPage() {
     fetchSettings()
   }, [fetchSettings])
 
-  // Admin Plan Price Configuration State (Matches Scorecard Pricing: $15,000 Scorecard, $36,000 Subscription, $48,000 Combined)
+  // Admin Plan Price Configuration State ($15,000 Scorecard (two installments), $12,000 per Subscription update)
   const [reportPrice, setReportPrice] = React.useState<number>(settings?.planPrices?.reportPrice || 15000)
-  const [subscriptionPrice, setSubscriptionPrice] = React.useState<number>(settings?.planPrices?.subscriptionPrice || 36000)
+  const [subscriptionPrice, setSubscriptionPrice] = React.useState<number>(settings?.planPrices?.subscriptionPrice || 12000)
   const [combinedPrice, setCombinedPrice] = React.useState<number>(settings?.planPrices?.combinedPrice || 48000)
   const [showEditPricingModal, setShowEditPricingModal] = React.useState(false)
 
@@ -388,8 +209,8 @@ export default function SettingsPage() {
 
           {/* 3 Scorecard Pricing Plan Cards */}
           <div className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch pt-1">
-              {/* PLAN 1: Scorecard Only ($15,000 / Report) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch pt-1">
+              {/* PLAN 1: Scorecard Only ($15,000 / Report, two installments) */}
               <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5 flex flex-col justify-between shadow-2xs">
                 <div className="space-y-4">
                   <div className="space-y-1">
@@ -406,7 +227,7 @@ export default function SettingsPage() {
                       ${reportPrice.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                     </div>
                     <span className="inline-block text-[10px] font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-lg border border-slate-200">
-                      Single Report One-Time Payment
+                      Two installments &bull; half on order, half on report delivery
                     </span>
                   </div>
 
@@ -435,18 +256,17 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* PLAN 2: Scorecard Subscription ($36,000 / 3 Updates - Save $9,000) */}
+              {/* PLAN 2: Scorecard Subscription (per update, up to 3 per initial report) */}
               <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5 flex flex-col justify-between shadow-2xs">
                 <div className="space-y-4">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-black text-[#B5111B] uppercase tracking-wider">Multi-Year Monitoring</span>
-                      <span className="text-[9px] font-black text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">SAVE $9,000</span>
+                      <span className="text-[11px] font-black text-[#B5111B] uppercase tracking-wider">Subsequent Reports</span>
                     </div>
                     <h3 className="text-lg font-extrabold text-slate-900">Scorecard Subscription</h3>
-                    <p className="text-xs text-slate-500 font-semibold">(2 or 5-Yr Update &times; 3)</p>
+                    <p className="text-xs text-slate-500 font-semibold">(Up to 3 updates per initial report)</p>
                     <p className="text-xs text-slate-500 leading-relaxed pt-0.5">
-                      3 scheduled update cycles over a 2-year or 5-year progression horizon.
+                      Only after the initial report is ordered. The client chooses when to order each update.
                     </p>
                   </div>
 
@@ -455,17 +275,17 @@ export default function SettingsPage() {
                       <span className="text-2xl sm:text-3xl font-black text-slate-900">
                         ${subscriptionPrice.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                       </span>
-                      <span className="text-xs font-bold text-slate-400 line-through">$45,000</span>
+                      <span className="text-xs font-bold text-slate-400">per update</span>
                     </div>
                     <span className="inline-block text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
-                      $12,000.00 each update &bull; 3 total &bull; Save $9,000
+                      Available after the initial report is published
                     </span>
                   </div>
 
                   <ul className="space-y-2 pt-1 text-xs text-slate-700 font-medium">
                     <li className="flex items-center gap-2">
                       <CheckIcon weight="bold" className="w-3.5 h-3.5 text-[#B5111B] shrink-0" />
-                      <span>3 Milestone Update Reports</span>
+                      <span>Up to 3 Update Reports</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckIcon weight="bold" className="w-3.5 h-3.5 text-[#B5111B] shrink-0" />
@@ -477,7 +297,7 @@ export default function SettingsPage() {
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckIcon weight="bold" className="w-3.5 h-3.5 text-[#B5111B] shrink-0" />
-                      <span>Presentation / Consultation Visit x 3</span>
+                      <span>Presentation / Consultation Visit Per Update</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckIcon weight="bold" className="w-3.5 h-3.5 text-[#B5111B] shrink-0" />
@@ -487,7 +307,7 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              {/* PLAN 3: Combined Package ($48,000 / $60k Value - Save $12,000) */}
+              {/* PLAN 3 (retired - Combined Package, code kept commented):
               <div className="bg-white rounded-2xl border-2 border-[#B5111B] p-5 space-y-5 flex flex-col justify-between shadow-md relative overflow-hidden ring-2 ring-[#B5111B]/10">
                 <div className="space-y-4">
                   <div className="space-y-1">
@@ -555,6 +375,7 @@ export default function SettingsPage() {
                   </ul>
                 </div>
               </div>
+              */}
             </div>
           </div>
         </CardContent>
@@ -591,7 +412,7 @@ export default function SettingsPage() {
               <label className="text-sm font-bold text-slate-900 block">
                 Partial Payment Deadline
               </label>
-              <p className="text-xs text-slate-500">Default window allocated for customers to settle remaining partial balances.</p>
+              <p className="text-xs text-slate-500">Default window allocated for clients to settle remaining partial balances.</p>
               <BrandRedSelect
                 value={partialPaymentDeadline}
                 onChange={setPartialPaymentDeadline}
@@ -628,7 +449,7 @@ export default function SettingsPage() {
                 Automatic Full Report Delivery
               </div>
               <p className="text-xs text-slate-500">
-                Automatically email the complete scorecard PDF report as soon as full payment is completed by the customer.
+                Automatically email the complete scorecard PDF report as soon as full payment is completed by the client.
               </p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -887,7 +708,7 @@ export default function SettingsPage() {
 
               <div className="space-y-1.5">
                 <label className="font-extrabold text-slate-700 uppercase tracking-wider block text-[10px]">
-                  Option 02: Scorecard Subscription (3 Updates) ($)
+                  Option 02: Scorecard Subscription (price per update) ($)
                 </label>
                 <div className="relative">
                   <CurrencyDollarIcon weight="bold" className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />

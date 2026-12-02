@@ -175,11 +175,17 @@ export function getPostLoginPath(
   return '/projects';
 }
 
-/** True when the customer already has a pending/failed invoice order. */
+/**
+ * True when the customer already has a pending/failed invoice order with NO payment recorded yet.
+ * An order whose first installment is paid stays "pending" but has access, so it does not count.
+ */
 export async function customerHasUnpaidInvoice(): Promise<boolean> {
   try {
     const orders = await apiClient.getMyOrders();
-    return Array.isArray(orders) && orders.some((o) => orderLooksUnpaid(o?.status));
+    return (
+      Array.isArray(orders) &&
+      orders.some((o) => orderLooksUnpaid(o?.status) && Number(o?.amountPaid || 0) <= 0)
+    );
   } catch {
     return false;
   }

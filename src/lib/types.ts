@@ -294,6 +294,7 @@ export const ProjectSchema = z.object({
   certifiedReportPublicId: z.string().nullable().optional(),
   certifiedReportFileName: z.string().nullable().optional(),
   certifiedReportUploadedAt: z.string().nullable().optional(),
+  cycles: z.any().optional(),
 });
 
 export type Project = {
@@ -330,6 +331,31 @@ export type Project = {
   certifiedReportPublicId?: string | null;
   certifiedReportFileName?: string | null;
   certifiedReportUploadedAt?: string | null;
+  cycles?: {
+    activeCycleId: string | null;
+    slots: ProjectCycleSlot[];
+  };
+};
+
+export type ProjectCycleSlot = {
+  sequence: number;
+  label: string;
+  locked: boolean;
+  lockReason?: string | null;
+  active: boolean;
+  cycle: {
+    id: string;
+    sequence: number;
+    label: string;
+    status: string;
+    timelineStep: number;
+    orderId?: string | null;
+    frozen: boolean;
+    initialReportUrl?: string | null;
+    initialReportFileName?: string | null;
+    certifiedReportUrl?: string | null;
+    certifiedReportFileName?: string | null;
+  } | null;
 };
 
 // --- Settings ---
@@ -344,7 +370,7 @@ export type RatingBand = z.infer<typeof RatingBandSchema>;
 
 export const PlanPricesSchema = z.object({
   reportPrice: z.number().default(15000),
-  subscriptionPrice: z.number().default(36000),
+  subscriptionPrice: z.number().default(12000),
   combinedPrice: z.number().default(48000),
 });
 export type PlanPrices = z.infer<typeof PlanPricesSchema>;

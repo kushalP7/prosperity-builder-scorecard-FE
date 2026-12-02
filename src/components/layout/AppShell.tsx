@@ -340,7 +340,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="space-y-1">
                 <h2 className="text-xl font-bold text-slate-900">Access Restricted</h2>
                 <p className="text-sm text-slate-500">
-                  Your current account role (<span className="font-semibold text-slate-800 capitalize">{userRole}</span>) does not have authorization to view or configure this administrative section.
+                  Your current account role (<span className="font-semibold text-slate-800 capitalize">{customer ? "Client" : userRole.replace(/_/g, " ")}</span>) does not have authorization to view or configure this administrative section.
                 </p>
               </div>
               <div className="pt-2">

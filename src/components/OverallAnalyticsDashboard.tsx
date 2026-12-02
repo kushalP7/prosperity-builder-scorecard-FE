@@ -40,8 +40,17 @@ import {
   GaugeIcon
 } from "@phosphor-icons/react"
 import { Button } from "@/components/ui/button"
+import { Dropdown } from "@/components/ui/dropdown"
+import { Spinner } from "@/components/ui/loader"
 import { Link } from "@/lib/router-compat"
 import { cn } from "@/lib/utils"
+import { isCustomerRole } from "@/lib/permissions"
+import {
+  initialReportScoresLocked,
+  latestReleasedReport,
+  useReleasedReports,
+  type ReleasedReport,
+} from "@/lib/released-reports"
 
 const getScoreRatingTheme = (score: number) => {
   if (score >= 8.5) {
@@ -151,20 +160,27 @@ function MiniHeaderMeterGauge({ score, maxScore = 10 }: { score: number; maxScor
 }
 
 export function OverallAnalyticsDashboard() {
-  const { projects, widgets, templates, isLoadingProjects } = useAppStore()
+  const { projects, widgets, templates, isLoadingProjects, currentUser } = useAppStore()
   const [selectedProjectIds, setSelectedProjectIds] = React.useState<string[]>([])
   const [isFilterExpanded, setIsFilterExpanded] = React.useState<boolean>(false)
   const [searchQuery, setSearchQuery] = React.useState<string>("")
   const [expandedProjectIds, setExpandedProjectIds] = React.useState<string[]>([])
+  const [selectedReportByProject, setSelectedReportByProject] = React.useState<Record<string, string>>({})
+  const [snapshots, setSnapshots] = React.useState<Record<string, { rollup: any; data: any } | null>>({})
+  const isCustomer = isCustomerRole(currentUser?.role)
+  const { byProject: reportsByProject, ready: reportsReady } = useReleasedReports(projects.map((project) => project.id))
 
-  // Overall Dashboard only includes published scorecards
+  // One card per project that has at least one released report.
   const publishedProjects = React.useMemo(
-    () =>
-      projects.filter(
-        (p) => String((p as any).status || "").toUpperCase() === "PUBLISHED",
-      ),
-    [projects],
+    () => projects.filter((project) => (reportsByProject[project.id] || []).length > 0),
+    [projects, reportsByProject],
   )
+
+  const reportFor = React.useCallback((projectId: string): ReleasedReport | null => {
+    const reports = reportsByProject[projectId] || []
+    const chosen = reports.find((report) => report.cycleId === selectedReportByProject[projectId])
+    return chosen || latestReleasedReport(reports)
+  }, [reportsByProject, selectedReportByProject])
 
   // Initialize selected projects with published project IDs when they load
   React.useEffect(() => {
@@ -235,10 +251,38 @@ export function OverallAnalyticsDashboard() {
     }
   }
 
-  // Active projects included in the analytics (published + selected)
+  // Active projects included in the analytics (released + selected)
   const activeProjects = React.useMemo(() => {
     return publishedProjects.filter(p => selectedProjectIds.includes(p.id))
   }, [publishedProjects, selectedProjectIds])
+
+  React.useEffect(() => {
+    const jobs: Array<{ projectId: string; cycleId: string }> = []
+    for (const project of publishedProjects) {
+      const report = reportFor(project.id)
+      if (!report?.frozen) continue
+      if (Object.prototype.hasOwnProperty.call(snapshots, report.cycleId)) continue
+      jobs.push({ projectId: project.id, cycleId: report.cycleId })
+    }
+    if (jobs.length === 0) return
+    let cancelled = false
+    Promise.all(
+      jobs.map(async (job) => {
+        const detail = await apiClient.getProjectCycle(job.projectId, job.cycleId)
+        return [job.cycleId, detail ? { rollup: detail.rollup ?? null, data: detail.data ?? null } : null] as const
+      }),
+    ).then((rows) => {
+      if (cancelled) return
+      setSnapshots((prev) => {
+        const next = { ...prev }
+        for (const [cycleId, snapshot] of rows) next[cycleId] = snapshot
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [publishedProjects, reportFor, snapshots])
 
   // Helper for category themes
   const getCategoryTheme = (title: string) => {
@@ -299,8 +343,26 @@ export function OverallAnalyticsDashboard() {
   // Compute overall score & category scores for each selected project
   const projectSummaries = React.useMemo(() => {
     return activeProjects.map(project => {
+      const report = reportFor(project.id)
+      const scoresLocked = initialReportScoresLocked(project as any, report, isCustomer)
+      const snapshot = report?.frozen ? snapshots[report.cycleId] : undefined
+      const scoresLoading = Boolean(report?.frozen && !Object.prototype.hasOwnProperty.call(snapshots, report.cycleId))
+      const scoreProject = report?.frozen
+        ? { ...project, rollup: snapshot?.rollup ?? null, data: snapshot?.data ?? {} }
+        : project
+      if (scoresLocked || scoresLoading || !report) {
+        return {
+          project,
+          report,
+          overallScore: 0,
+          sectionScores: [] as Array<{ name: string; score: number }>,
+          scoresLocked,
+          scoresLoading,
+        }
+      }
+
       // Prioritize authentic backend scorecard rollup if available
-      const rollup = (project as any).rollup;
+      const rollup = (scoreProject as any).rollup;
       if (rollup && Array.isArray(rollup.categoryScores) && rollup.categoryScores.length > 0) {
         const sectionScores = rollup.categoryScores.map((cs: any) => ({
           name: cs.categoryLabel,
@@ -309,20 +371,23 @@ export function OverallAnalyticsDashboard() {
         const overallScore = Number(rollup.overallScoreTenScale !== undefined ? rollup.overallScoreTenScale : 0);
         return {
           project,
+          report,
           overallScore,
           sectionScores,
+          scoresLocked,
+          scoresLoading,
         };
       }
 
-      const assignedSectionIds = (project.assignedSections || []).map(s => s.id);
-      const enabled = (project.enabledWidgets && project.enabledWidgets.length > 0)
-        ? widgets.filter(w => project.enabledWidgets!.includes(w.id))
+      const assignedSectionIds = (scoreProject.assignedSections || []).map(s => s.id);
+      const enabled = (scoreProject.enabledWidgets && scoreProject.enabledWidgets.length > 0)
+        ? widgets.filter(w => scoreProject.enabledWidgets!.includes(w.id))
         : widgets.filter(w => !w.sectionId || assignedSectionIds.includes(w.sectionId));
       const isStatCard = (w: any) => w.chartType === 'stat_card' || (w.title && w.title.endsWith(' Score'));
       const statCards = enabled.filter(w => isStatCard(w));
 
       const sectionScores = statCards.map(widget => {
-        const data = evaluateWidgetData(widget, project, templates)
+        const data = evaluateWidgetData(widget, scoreProject, templates)
         let totalClient = 0
         let totalHighest = 0
         let hasBoth = false
@@ -360,11 +425,14 @@ export function OverallAnalyticsDashboard() {
 
       return {
         project,
+        report,
         overallScore: Number(overall.toFixed(1)),
-        sectionScores
+        sectionScores,
+        scoresLocked,
+        scoresLoading,
       }
     })
-  }, [activeProjects, widgets, templates])
+  }, [activeProjects, widgets, templates, reportFor, snapshots, isCustomer])
 
   // FunnelIcon project summaries based on searchQuery (Project Name and Client Name)
   const filteredProjectSummaries = React.useMemo(() => {
@@ -387,7 +455,9 @@ export function OverallAnalyticsDashboard() {
           <div>
             <h3 className="text-lg font-bold text-foreground">Active Managed Projects</h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              {isLoadingProjects ? "Loading projects..." : `Showing ${filteredProjectSummaries.length} of ${projects.length} included projects`}
+              {isLoadingProjects || !reportsReady
+                ? "Loading reports..."
+                : `Showing ${filteredProjectSummaries.length} of ${publishedProjects.length} projects with a released report`}
             </p>
           </div>
 
@@ -438,7 +508,7 @@ export function OverallAnalyticsDashboard() {
           </div>
         </div>
 
-        {isLoadingProjects ? (
+        {isLoadingProjects || !reportsReady ? (
           <div className="space-y-3.5">
             {[1, 2, 3].map((n) => (
               <div key={n} className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/60 shadow-sm animate-pulse flex items-center justify-between gap-4">
@@ -458,7 +528,9 @@ export function OverallAnalyticsDashboard() {
           </div>
         ) : filteredProjectSummaries.length === 0 ? (
           <div className="p-12 text-center bg-white rounded-xl text-xs text-muted-foreground font-medium">
-            No matching projects found for "{searchQuery}". Try searching for another project name or client name.
+            {searchQuery.trim()
+              ? `No matching projects found for "${searchQuery}". Try searching for another project name or client name.`
+              : "No released reports yet. Release a scorecard to view this dashboard."}
           </div>
         ) : (
           /* Vertical Accordion Stack of Horizontal Cards */
@@ -499,12 +571,44 @@ export function OverallAnalyticsDashboard() {
                       <div className="min-w-0">
                         <h4 className="font-bold text-sm text-slate-900 truncate" title={ps.project.name}>{ps.project.name}</h4>
                         <p className="text-xs text-slate-500 font-medium truncate">{ps.project.clientName} ({ps.project.year})</p>
+                        <div className="mt-1.5" onClick={(event) => event.stopPropagation()}>
+                          {(reportsByProject[ps.project.id] || []).length > 1 ? (
+                            <Dropdown
+                              size="sm"
+                              align="left"
+                              title="Report"
+                              value={ps.report?.cycleId || ""}
+                              onChange={(cycleId) => {
+                                setSelectedReportByProject((prev) => ({ ...prev, [ps.project.id]: cycleId }))
+                              }}
+                              options={(reportsByProject[ps.project.id] || []).map((report) => ({
+                                value: report.cycleId,
+                                label: report.label,
+                              }))}
+                              buttonClassName="h-7 min-w-[132px] text-[11px]"
+                            />
+                          ) : (
+                            <span className="inline-flex items-center h-7 px-2 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600">
+                              {ps.report?.label || "Released report"}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
                     {/* Center: Category-wise Rating Cards (Neutral Pill with Icon Color Coded by Score) */}
                     <div className="hidden xl:flex items-center gap-2 flex-1 overflow-x-auto py-1 px-1 custom-scrollbar">
-                      {[...ps.sectionScores].sort((a, b) => b.score - a.score).slice(0, 6).map(ss => {
+                      {ps.scoresLoading ? (
+                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500">
+                          <Spinner className="h-4 w-4" />
+                          Loading {ps.report?.label || "report"} scores...
+                        </span>
+                      ) : ps.scoresLocked ? (
+                        <span className="text-xs font-semibold text-amber-800">
+                          Initial report scores unlock after the second installment.
+                        </span>
+                      ) : null}
+                      {!ps.scoresLoading && !ps.scoresLocked && [...ps.sectionScores].sort((a, b) => b.score - a.score).slice(0, 6).map(ss => {
                         const categoryTheme = getCategoryTheme(ss.name)
                         const ThemeIcon = categoryTheme.icon
                         const ratingTheme = getScoreRatingTheme(ss.score)
@@ -540,15 +644,23 @@ export function OverallAnalyticsDashboard() {
                       <div className="h-7 w-[1px] bg-slate-200/80 mx-0.5 hidden sm:block" />
 
                       <div className="flex items-center gap-2.5 px-1 py-0.5">
-                        <MiniHeaderMeterGauge score={ps.overallScore} />
-                        <div className="flex flex-col leading-none">
-                          <span className="text-xl font-black text-slate-900 tracking-tight leading-none">
-                            {ps.overallScore} <span className="text-slate-400 font-semibold text-xs">/ 10</span>
-                          </span>
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">
-                            Overall Score
-                          </span>
-                        </div>
+                        {ps.scoresLoading ? (
+                          <Spinner className="h-5 w-5 text-slate-500" />
+                        ) : ps.scoresLocked ? (
+                          <span className="text-[11px] font-bold text-amber-800 max-w-[140px] leading-tight">Scores held</span>
+                        ) : (
+                          <>
+                            <MiniHeaderMeterGauge score={ps.overallScore} />
+                            <div className="flex flex-col leading-none">
+                              <span className="text-xl font-black text-slate-900 tracking-tight leading-none">
+                                {ps.overallScore} <span className="text-slate-400 font-semibold text-xs">/ 10</span>
+                              </span>
+                              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">
+                                {ps.report?.label || "Overall"} Score
+                              </span>
+                            </div>
+                          </>
+                        )}
                       </div>
 
                       <div className="h-7 w-[1px] bg-slate-200/80 mx-0.5 hidden sm:block" />
@@ -570,6 +682,13 @@ export function OverallAnalyticsDashboard() {
                   {/* Accordion Body (Expanded View) */}
                   {isExpanded && (
                     <div className="p-6 border-t border-slate-100 bg-[#f8fafc]/60 space-y-6 animate-in slide-in-from-top-2 duration-300">
+                      {ps.scoresLoading || ps.scoresLocked ? (
+                        <p className="text-sm text-slate-600">
+                          {ps.scoresLoading
+                            ? `Loading scores for ${ps.report?.label || "this report"}...`
+                            : "Scores for the Initial report will be available once the second installment is received."}
+                        </p>
+                      ) : (
                       <div className="grid grid-cols-12 gap-6 items-stretch">
 
                         {/* Left: Project Speed GaugeIcon Card */}
@@ -688,10 +807,11 @@ export function OverallAnalyticsDashboard() {
                         </div>
 
                       </div>
+                      )}
 
                       {/* Footer Action */}
                       <div className="flex items-center justify-end pt-3 border-t border-slate-200/60">
-                        <Link href={`/projects/${ps.project.id}/analytics`}>
+                        <Link href={`/analytics?project=${encodeURIComponent(ps.project.id)}&cycle=${encodeURIComponent(ps.report?.cycleId || "")}`}>
                           <Button size="sm" className="gap-2 rounded-xl text-xs font-semibold shadow-sm">
                             Open Project Dashboard
                             <ArrowUpRightIcon weight="bold" className="w-4 h-4" />
