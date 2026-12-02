@@ -125,7 +125,7 @@ export default function ReportsPage() {
             </Link>
 
             <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-              Published <span className="text-[#B5111B]">Reports</span>
+              Published Rose <span className="text-[#B5111B]">Reports</span>
             </h1>
 
             <p className="text-sm sm:text-base text-slate-600 font-medium whitespace-normal xl:whitespace-nowrap">

@@ -176,12 +176,15 @@ export function RoseReportFeaturedSection() {
         </div>
       </div>
 
-      {/* 2. RECENT EDITIONS */}
-      <div className="space-y-5">
+      {/* 2. PUBLISHED ROSE REPORTS (pinned latest three below dialogue) */}
+      <PublishedReportsCardsSection embedded />
+
+      {/* 3. LINKEDIN NEWSLETTER EDITIONS */}
+      <div className="space-y-5 pt-8 border-t border-slate-200">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div className="space-y-1">
             <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-              Sample Newsletter <span className="text-[#0A66C2]">Editions</span>
+              LinkedIn Newsletter <span className="text-[#0A66C2]">Editions</span>
             </h3>
             <p className="text-xs text-slate-500">
               Read recent articles published in The Rose Report on LinkedIn.
@@ -256,9 +259,6 @@ export function RoseReportFeaturedSection() {
           ))}
         </div>
       </div>
-
-      {/* 3. PUBLISHED REPORTS SECTION */}
-      <PublishedReportsCardsSection embedded />
     </section>
   )
 }
