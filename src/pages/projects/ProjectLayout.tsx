@@ -615,7 +615,7 @@ export default function ProjectLayout({
                 onClick={() => void handleHeaderDownload("detailed")}
                 disabled={downloadingReport !== null}
                 className="inline-flex items-center h-9 px-3 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-colors disabled:opacity-70 disabled:pointer-events-none"
-                title="Download detailed scorecard report"
+                title="Download Prosperity Builder Scorecard®"
                 aria-busy={downloadingReport === "detailed"}
               >
                 {downloadingReport === "detailed" ? (
@@ -623,7 +623,7 @@ export default function ProjectLayout({
                 ) : (
                   <DownloadSimpleIcon weight="bold" className="h-3.5 w-3.5 mr-1.5" />
                 )}
-                {downloadingReport === "detailed" ? "Downloading…" : "Detailed Report"}
+                {downloadingReport === "detailed" ? "Downloading…" : "Scorecard Report"}
               </button>
             )}
             {currentUser?.role === 'super_admin' && !viewingPast && (

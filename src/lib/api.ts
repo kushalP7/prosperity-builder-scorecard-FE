@@ -1659,7 +1659,7 @@ export const apiClient = {
         `${API_BASE}/projects/${encodeURIComponent(projectId)}/detailed-report/download${q}`,
       );
       if (!res.ok) {
-        let message = 'Could not download detailed scorecard PDF';
+        let message = 'Could not download Prosperity Builder Scorecard® PDF';
         try {
           const json = await res.json();
           message = json?.message || json?.error?.message || message;
@@ -1693,7 +1693,7 @@ export const apiClient = {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => null);
-        throw new Error(err?.message || err?.error?.message || 'Failed to update detailed report');
+        throw new Error(err?.message || err?.error?.message || 'Failed to update Prosperity Builder Scorecard®');
       }
       return await unpackJson(res);
     } catch (e) {

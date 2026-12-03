@@ -29,7 +29,7 @@ export async function downloadInitialReportPdf(projectId: string, fallbackName?:
   toast.success("Initial scorecard PDF downloaded.")
 }
 
-/** Same save-to-device download for the admin-uploaded detailed scorecard PDF. */
+/** Same save-to-device download for the admin-uploaded Prosperity Builder Scorecard® PDF. */
 export async function downloadDetailedReportPdf(projectId: string, fallbackName?: string | null, cycleId?: string | null) {
   const id = String(projectId || "").trim()
   if (!id) {
@@ -39,7 +39,7 @@ export async function downloadDetailedReportPdf(projectId: string, fallbackName?
 
   const result = await apiClient.downloadDetailedReportPdf(id, cycleId)
   if (!result.success || !result.blob) {
-    toast.error(result.message || "Could not download detailed scorecard PDF.")
+    toast.error(result.message || "Could not download Prosperity Builder Scorecard® PDF.")
     return
   }
 

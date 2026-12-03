@@ -6,6 +6,7 @@ import { useAppStore } from "@/store"
 import { apiClient } from "@/lib/api"
 import { toast } from "@/components/ui/toast"
 import { downloadDetailedReportPdf, downloadInitialReportPdf } from "@/lib/initial-report-download"
+import { prosperityBuilderScorecardReportFileName } from "@/lib/scorecard-report-filename"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -222,7 +223,7 @@ export default function ProjectCalibrationPage() {
       return {
         reportUrl,
         reportPublicId: (uploaded as any)?.public_id || (uploaded as any)?.publicId,
-        reportFileName: file.name,
+        reportFileName: prosperityBuilderScorecardReportFileName(project?.name),
       }
     } catch (err: any) {
       toast.error(err?.message || 'Failed to upload PDF')
@@ -277,7 +278,7 @@ export default function ProjectCalibrationPage() {
 
   const executeReplaceReport = async (sendEmail: boolean) => {
     if (!replaceReport?.reportUrl) {
-      toast.error('Upload a PDF for the detailed report')
+      toast.error('Upload a PDF for the Prosperity Builder Scorecard®')
       return
     }
     setReplacingReport(sendEmail ? 'email' : 'save')
@@ -285,19 +286,26 @@ export default function ProjectCalibrationPage() {
       const releasedCycleId = pastCycle?.readOnly ? cycleId : null
       const result = await apiClient.replaceProjectReport(id, {
         ...replaceReport,
+        reportFileName: prosperityBuilderScorecardReportFileName(project?.name),
         sendEmail,
         cycleId: releasedCycleId,
       })
       const hadDetailed = releasedCycleId
         ? Boolean(pastCycle?.certifiedReportUrl)
         : Boolean(project?.certifiedReportUrl)
-      const saved = hadDetailed ? 'Detailed report replaced.' : 'Detailed report saved.'
+      const saved = hadDetailed
+        ? 'Prosperity Builder Scorecard® replaced.'
+        : 'Prosperity Builder Scorecard® saved.'
+      const apiMessage = typeof result?.message === 'string' ? result.message.trim() : ''
       if (!sendEmail) {
-        toast.success(`${saved} The client was not emailed.`)
+        toast.success(apiMessage || `${saved} The client was not emailed.`)
       } else if (result?.emailStatus?.sent) {
-        toast.success(`${saved} Emailed to ${result.emailStatus.to}.`)
+        toast.success(apiMessage || `${saved} Emailed to ${result.emailStatus.to}.`)
       } else {
-        toast.warning(`${saved} The client email was NOT sent. ${result?.emailStatus?.reason || ''}`.trim())
+        toast.warning(
+          apiMessage ||
+            `${saved} Email wasn’t sent — ${result?.emailStatus?.reason || 'please try again later.'}`.trim(),
+        )
       }
       if (releasedCycleId) {
         const freshCycle = await apiClient.getProjectCycle(id, releasedCycleId)
@@ -307,7 +315,7 @@ export default function ProjectCalibrationPage() {
       setIsReplaceModalOpen(false)
       setReplaceReport(null)
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to update detailed report')
+      toast.error(err?.message || 'Failed to update Prosperity Builder Scorecard®')
     } finally {
       setReplacingReport(null)
     }
@@ -427,7 +435,8 @@ export default function ProjectCalibrationPage() {
   const initialReportUrl = reportRecord?.initialReportUrl || null
   const initialReportFileName = reportRecord?.initialReportFileName || "Initial Scorecard Report.pdf"
   const certifiedReportUrl = reportRecord?.certifiedReportUrl || null
-  const certifiedReportFileName = reportRecord?.certifiedReportFileName || "Detailed Scorecard Report.pdf"
+  const certifiedReportFileName =
+    reportRecord?.certifiedReportFileName || prosperityBuilderScorecardReportFileName(project?.name)
   const initialReportGeneratedAt = reportRecord?.initialReportGeneratedAt || null
   const certifiedReportUploadedAt = reportRecord?.certifiedReportUploadedAt || null
   const chartProject = viewingReleased && project
@@ -539,9 +548,9 @@ export default function ProjectCalibrationPage() {
                   <FilePdfIcon weight="duotone" className="w-5 h-5 text-sky-700" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900">Initial scorecard report</div>
+                  <div className="text-sm font-bold text-slate-900">Initial Scorecard Report</div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    Auto-generated on publish and emailed to the client.
+                    Auto-generated on publish.
                   </div>
                   {initialReportUrl ? (
                     <>
@@ -587,75 +596,6 @@ export default function ProjectCalibrationPage() {
             </CardContent>
           </Card>
 
-          <Card className="border-emerald-200/80 shadow-xs overflow-hidden bg-emerald-50/40">
-            <CardContent className="p-4 sm:p-5 flex flex-col gap-4 h-full">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-white border border-emerald-200 flex items-center justify-center shrink-0">
-                  <FilePdfIcon weight="duotone" className="w-5 h-5 text-emerald-700" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900">Detailed report (15–30 days)</div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Admin upload. Save stores it; Save & Email also sends it to the client.
-                  </div>
-                  {certifiedReportUrl ? (
-                    <>
-                      <div className="text-xs text-slate-600 truncate mt-1.5 font-medium">{certifiedReportFileName}</div>
-                      {certifiedReportUploadedAt && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Uploaded{' '}
-                          {new Date(certifiedReportUploadedAt).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="text-xs text-slate-500 mt-1.5">Not uploaded yet.</div>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 mt-auto">
-                {certifiedReportUrl && (
-                  <>
-                    <a
-                      href={certifiedReportUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <ArrowSquareOutIcon weight="bold" className="w-3.5 h-3.5" />
-                      View
-                    </a>
-                    <button
-                      type="button"
-                      onClick={handleDownloadDetailed}
-                      disabled={downloadingDetailed}
-                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                    >
-                      <DownloadSimpleIcon weight="bold" className={cn("w-3.5 h-3.5", downloadingDetailed && "animate-pulse")} />
-                      {downloadingDetailed ? 'Downloading…' : 'Download'}
-                    </button>
-                  </>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setReplaceReport(null)
-                    setIsReplaceModalOpen(true)
-                  }}
-                  className="h-9 px-3 text-xs font-semibold border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                >
-                  <UploadSimpleIcon weight="bold" className="w-3.5 h-3.5 mr-1.5" />
-                  {certifiedReportUrl ? 'Replace detailed PDF' : 'Upload detailed PDF'}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
           {isSuperAdmin && (
             <Card className="border-violet-200/80 shadow-xs overflow-hidden bg-violet-50/40">
               <CardContent className="p-4 sm:p-5 flex flex-col gap-4 h-full">
@@ -665,8 +605,10 @@ export default function ProjectCalibrationPage() {
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-slate-900">Top &amp; Lowest Performing</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      Combined polar chart PDF for top 5 and lowest 5 assigned categories. Super admin only.
+                    <div className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                      Downloads a combined polar-chart PDF of the top 5 and lowest 5 assigned
+                      Quality of Life categories from the current calibrated scores. Uses analyst
+                      overrides when set.
                     </div>
                   </div>
                 </div>
@@ -685,6 +627,90 @@ export default function ProjectCalibrationPage() {
               </CardContent>
             </Card>
           )}
+
+          <Card className="relative overflow-hidden border-0 text-white shadow-md shadow-red-900/25 bg-gradient-to-br from-[#E11D48] via-[#B5111B] to-[#8F0D15] ring-1 ring-[#5C090E]/30">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(255,255,255,0.18),transparent_55%)]" />
+            <CardContent className="relative p-4 sm:p-5 flex flex-col gap-4 h-full">
+              <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-1.5 z-10">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 shadow-sm">
+                  Final Report
+                </span>
+                {certifiedReportUrl && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-white text-[#B5111B] shadow-sm">
+                    <ShieldCheckIcon weight="duotone" className="w-3 h-3" />
+                    Uploaded
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-start gap-3.5 min-w-0 pr-24">
+                <div className="w-11 h-11 rounded-xl bg-white border border-white flex items-center justify-center shrink-0 shadow-sm">
+                  <FilePdfIcon weight="duotone" className="w-5 h-5 text-[#B5111B]" />
+                </div>
+                <div className="min-w-0 pt-0.5">
+                  <div className="text-sm sm:text-[15px] font-black text-white tracking-tight">
+                    Prosperity Builder Scorecard®
+                  </div>
+                  <div className="text-xs text-white/85 mt-1 leading-relaxed">
+                    Upload within 15–30 days. Save stores it; Save &amp; Email sends it to the client.
+                  </div>
+                  {certifiedReportUrl ? (
+                    <>
+                      <div className="text-xs text-white truncate mt-2 font-semibold">{certifiedReportFileName}</div>
+                      {certifiedReportUploadedAt && (
+                        <div className="text-[11px] text-white/80 mt-0.5 font-medium">
+                          Uploaded{' '}
+                          {new Date(certifiedReportUploadedAt).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="text-xs text-white/75 mt-2 font-medium">Not uploaded yet.</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 mt-auto pt-1 border-t border-white/15">
+                {certifiedReportUrl && (
+                  <>
+                    <a
+                      href={certifiedReportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/45 bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition-colors"
+                    >
+                      <ArrowSquareOutIcon weight="bold" className="w-3.5 h-3.5" />
+                      View
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleDownloadDetailed}
+                      disabled={downloadingDetailed}
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/45 bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition-colors disabled:opacity-60"
+                    >
+                      <DownloadSimpleIcon weight="bold" className={cn("w-3.5 h-3.5", downloadingDetailed && "animate-pulse")} />
+                      {downloadingDetailed ? 'Downloading…' : 'Download'}
+                    </button>
+                  </>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setReplaceReport(null)
+                    setIsReplaceModalOpen(true)
+                  }}
+                  className="h-9 px-3.5 text-xs font-bold bg-white text-[#B5111B] hover:bg-rose-50 shadow-sm"
+                >
+                  <UploadSimpleIcon weight="bold" className="w-3.5 h-3.5 mr-1.5" />
+                  {certifiedReportUrl ? 'Replace scorecard PDF' : 'Upload scorecard PDF'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -937,14 +963,14 @@ export default function ProjectCalibrationPage() {
           setIsReplaceModalOpen(false)
           setReplaceReport(null)
         }}
-        title={certifiedReportUrl ? 'Replace Detailed Report' : 'Upload Detailed Report'}
+        title={certifiedReportUrl ? 'Replace Prosperity Builder Scorecard®' : 'Upload Prosperity Builder Scorecard®'}
         className="max-w-lg"
       >
         <div className="space-y-4">
           <p className="text-sm text-slate-600 leading-relaxed break-words">
             {viewingReleased
-              ? "Upload the detailed scorecard PDF for this released report. Save stores it on this report. Save & Email also sends it to the client. The active report is left unchanged."
-              : "Upload the detailed scorecard PDF. Save stores it on the project. Save & Email also sends it to the client. The initial report stays as it is."}
+              ? "Upload the Prosperity Builder Scorecard® PDF for this released report. Save stores it on this report. Save & Email also sends it to the client. The active report is left unchanged."
+              : "Upload the Prosperity Builder Scorecard® PDF. Save stores it on the project. Save & Email also sends it to the client. The initial report stays as it is."}
           </p>
 
           <input
@@ -982,7 +1008,7 @@ export default function ProjectCalibrationPage() {
             >
               <UploadSimpleIcon weight="duotone" className="w-8 h-8 text-slate-400 mx-auto mb-2" />
               <div className="text-sm font-bold text-slate-800">
-                {uploadingReport ? 'Uploading PDF…' : 'Select detailed report PDF'}
+                {uploadingReport ? 'Uploading PDF…' : 'Select scorecard PDF'}
               </div>
             </button>
           )}

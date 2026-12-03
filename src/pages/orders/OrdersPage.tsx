@@ -1650,8 +1650,8 @@ export default function OrdersPage() {
                   disabled={!canResend}
                   title={
                     canResend
-                      ? "Email the certified PDF for this project"
-                      : "Upload a certified report on the project before resending"
+                      ? "Email the Prosperity Builder Scorecard® for this project"
+                      : "Upload a Prosperity Builder Scorecard® on the project before resending"
                   }
                   onClick={() => {
                     if (!canResend) return;
@@ -1712,8 +1712,8 @@ export default function OrdersPage() {
                   disabled={!canResend}
                   title={
                     canResend
-                      ? "Email the certified PDF for this report"
-                      : "Upload a certified report on this report before resending"
+                      ? "Email the Prosperity Builder Scorecard® for this report"
+                      : "Upload a Prosperity Builder Scorecard® on this report before resending"
                   }
                   onClick={() => {
                     if (!canResend) return;
@@ -2413,7 +2413,7 @@ export default function OrdersPage() {
             </div>
 
             <p className="text-xs text-slate-500 text-center leading-relaxed">
-              Email the certified report for <strong>{reportModalProject.name}</strong> to{" "}
+              Email the Prosperity Builder Scorecard® for <strong>{reportModalProject.name}</strong> to{" "}
               <strong>{reportModalOrder.customerEmail}</strong>?
             </p>
 

@@ -449,7 +449,7 @@ export default function SettingsPage() {
                 Automatic Full Report Delivery
               </div>
               <p className="text-xs text-slate-500">
-                Automatically email the complete scorecard PDF report as soon as full payment is completed by the client.
+                Automatically email the Prosperity Builder Scorecard® PDF as soon as full payment is completed by the client.
               </p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
