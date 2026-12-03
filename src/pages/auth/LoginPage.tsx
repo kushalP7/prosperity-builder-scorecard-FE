@@ -26,7 +26,7 @@ import {
   isStaffRole,
   resolvePostLoginPath,
 } from "@/lib/permissions"
-import { apiClient } from "@/lib/api"
+import { apiClient, invalidateSession } from "@/lib/api"
 
 function safeRedirectPath(raw: string | null): string | null {
   if (!raw) return null
@@ -115,9 +115,15 @@ export default function LoginPage() {
     ;(async () => {
       try {
         const me = await apiClient.getMe()
-        if (!cancelled && me) setCurrentUser(me as any)
+        if (cancelled) return
+        if (me) {
+          setCurrentUser(me as any)
+        } else {
+          // Dead tokens still left a local user — show the login form
+          invalidateSession()
+        }
       } catch {
-        /* keep stored user */
+        if (!cancelled) invalidateSession()
       } finally {
         if (!cancelled) setSessionChecked(true)
       }

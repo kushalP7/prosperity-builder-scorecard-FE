@@ -89,11 +89,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     let cancelled = false
     ;(async () => {
       try {
-        const { apiClient } = await import("@/lib/api")
+        const { apiClient, invalidateSession } = await import("@/lib/api")
         const me = await apiClient.getMe()
-        if (!cancelled && me) setCurrentUser(me as any)
+        if (cancelled) return
+        if (me) {
+          setCurrentUser(me as any)
+          return
+        }
+        // Stale localStorage user with dead tokens → force login
+        invalidateSession()
       } catch {
-        /* keep stored user */
+        if (!cancelled) {
+          const { invalidateSession } = await import("@/lib/api")
+          invalidateSession()
+        }
       }
     })()
     return () => {
@@ -103,9 +112,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     if (mounted && !isAuthenticated && !isPublicPage) {
-      router.push("/login")
+      const redirect = encodeURIComponent(pathname || "/projects")
+      router.push(`/login?redirect=${redirect}`)
     }
-  }, [mounted, isAuthenticated, isPublicPage, router])
+  }, [mounted, isAuthenticated, isPublicPage, pathname, router])
 
   // Automatically close mobile sidebar on route change
   React.useEffect(() => {

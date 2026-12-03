@@ -257,6 +257,10 @@ export default function ProjectCalibrationPage() {
   }
 
   const executePublish = async () => {
+    if (!publishReady) {
+      toast.error('Complete client intake and Sync & Calculate before publishing.')
+      return
+    }
     setPublishing(true)
     try {
       await apiClient.publishScorecard(id)
@@ -410,6 +414,16 @@ export default function ProjectCalibrationPage() {
   const isPublished = viewingReleased
     ? String(pastCycle?.status || "").toUpperCase() === "PUBLISHED"
     : project?.status === "PUBLISHED"
+  const projectStatus = String(project?.status || "").toUpperCase()
+  /** Intake submitted + Sync & Calculate done (status CALCULATED or later). Same for all roles. */
+  const publishReady =
+    viewingReleased ||
+    projectStatus === "CALCULATED" ||
+    projectStatus === "IN_REVIEW" ||
+    projectStatus === "PUBLISHED"
+  const publishBlockedReason = !publishReady
+    ? "Complete client intake and Sync & Calculate before publishing."
+    : undefined
   const initialReportUrl = reportRecord?.initialReportUrl || null
   const initialReportFileName = reportRecord?.initialReportFileName || "Initial Scorecard Report.pdf"
   const certifiedReportUrl = reportRecord?.certifiedReportUrl || null
@@ -496,15 +510,23 @@ export default function ProjectCalibrationPage() {
             </span>
           </div>
 
-          <Button
-            size="sm"
-            onClick={handlePublish}
-            disabled={publishing || isPublished || categoryScores.length === 0}
-            className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50"
-          >
-            <ShieldCheckIcon weight="duotone" className="w-4 h-4" />
-            {publishing ? 'Publishing...' : isPublished ? 'Scorecard Published' : 'Approve & Publish Scorecard'}
-          </Button>
+          <div className="flex flex-col items-end gap-1">
+            <Button
+              size="sm"
+              onClick={handlePublish}
+              disabled={publishing || isPublished || categoryScores.length === 0 || !publishReady}
+              title={publishBlockedReason}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50"
+            >
+              <ShieldCheckIcon weight="duotone" className="w-4 h-4" />
+              {publishing ? 'Publishing...' : isPublished ? 'Scorecard Published' : 'Approve & Publish Scorecard'}
+            </Button>
+            {publishBlockedReason && !isPublished && (
+              <span className="text-[11px] text-slate-500 max-w-[280px] text-right leading-snug">
+                {publishBlockedReason}
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -896,7 +918,8 @@ export default function ProjectCalibrationPage() {
             </Button>
             <Button
               size="sm"
-              disabled={publishing || categoryScores.length === 0}
+              disabled={publishing || categoryScores.length === 0 || !publishReady}
+              title={publishBlockedReason}
               onClick={executePublish}
               className="h-9 px-4 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white"
             >

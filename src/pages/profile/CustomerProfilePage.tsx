@@ -143,17 +143,10 @@ export default function CustomerProfilePage() {
   const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   const [orders, setOrders] = React.useState<any[]>([])
-  const [payments, setPayments] = React.useState<any[]>([])
   const [projects, setProjects] = React.useState<any[]>([])
   const [reportByProject, setReportByProject] = React.useState<
     Record<string, { currentLabel: string; releasedNote: string | null }>
   >({})
-  const [allowance, setAllowance] = React.useState<{
-    maxProjects: number
-    usedProjects: number
-    remaining: number
-    paidPackages: any[]
-  } | null>(null)
   const [updateEligibility, setUpdateEligibility] = React.useState<
     Awaited<ReturnType<typeof apiClient.getUpdateEligibility>>
   >([])
@@ -180,22 +173,23 @@ export default function CustomerProfilePage() {
     let cancelled = false
     ;(async () => {
       setLoading(true)
-      const [o, p, a, projRes, me, elig] = await Promise.all([
+      // Skip /me (AppShell already refreshes), /payments (orders include attempts),
+      // and /allowance (derive package from paid orders) to cut profile load time.
+      const [o, projRes, elig] = await Promise.all([
         apiClient.getMyOrders(),
-        apiClient.getMyPayments(),
-        apiClient.getMyProjectAllowance(),
-        apiClient.getProjects(),
-        apiClient.getMe(),
+        apiClient.getProjects({ page: 1, limit: 8 }),
         apiClient.getUpdateEligibility(),
       ])
       if (cancelled) return
-      if (me) setCurrentUser(me as any)
-      setOrders(o)
-      setPayments(p)
-      setAllowance(a)
-      setUpdateEligibility(elig)
+      setOrders(Array.isArray(o) ? o : [])
+      setUpdateEligibility(Array.isArray(elig) ? elig : [])
       const list = Array.isArray(projRes) ? projRes : (projRes as any)?.data || []
+      setProjects(list)
+      setLoading(false)
+
+      // Cycles are only needed for "Current Report" labels — load after first paint.
       const shown = list.slice(0, 8)
+      if (shown.length === 0) return
       const cycleLists = await Promise.all(
         shown.map((project: any) => apiClient.getProjectCycles(project.id)),
       )
@@ -204,14 +198,12 @@ export default function CustomerProfilePage() {
       shown.forEach((project: any, index: number) => {
         reports[project.id] = reportContext(cycleLists[index])
       })
-      setProjects(list)
       setReportByProject(reports)
-      setLoading(false)
     })()
     return () => {
       cancelled = true
     }
-  }, [isCustomer, setCurrentUser])
+  }, [isCustomer])
 
   React.useEffect(() => {
     return () => {
@@ -220,8 +212,8 @@ export default function CustomerProfilePage() {
   }, [previewUrl])
 
   const primaryPackage =
-    allowance?.paidPackages?.[0] ||
-    orders.find((o) => o.status === "paid") ||
+    orders.find((o) => String(o.status || "").toLowerCase() === "paid") ||
+    orders.find((o) => Number(o.amountPaid || 0) > 0) ||
     null
 
   const entitledOrders = orders.filter((o) => {
@@ -265,7 +257,12 @@ export default function CustomerProfilePage() {
   const scheduleOrders = orders.filter(
     (o) => Array.isArray(o.installments) && o.installments.length > 0 && o.status !== "refunded",
   )
-  const paymentByAttempt = new Map(payments.map((p: any) => [p.id, p]))
+  const paymentByAttempt = new Map<string, any>()
+  for (const o of orders) {
+    for (const a of o.paymentAttempts || []) {
+      if (a?.id) paymentByAttempt.set(a.id, a)
+    }
+  }
   const scheduleRows = scheduleOrders.flatMap((o: any) =>
     (o.installments || []).map((i: any) => {
       const paid = i.status === "paid"
@@ -452,131 +449,6 @@ export default function CustomerProfilePage() {
                 </ul>
               )}
             </div>
-          )}
-
-          {scheduleRows.length > 0 && (
-            <section className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-2xs">
-              <SectionTitle className="mb-3">Payment Schedule</SectionTitle>
-              <div className="hidden md:block overflow-x-auto -mx-1">
-                <table className="w-full text-left text-sm min-w-[800px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
-                      <th className="py-3 pr-3 font-extrabold">Date</th>
-                      <th className="py-3 pr-3 font-extrabold">Order</th>
-                      <th className="py-3 pr-3 font-extrabold">Package</th>
-                      <th className="py-3 pr-3 font-extrabold">Payment Method</th>
-                      <th className="py-3 pr-3 font-extrabold">Amount</th>
-                      <th className="py-3 pr-3 font-extrabold">Status</th>
-                      <th className="py-3 font-extrabold text-right">Invoice</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {scheduleRows.map((row) => (
-                      <tr key={row.key} className="border-b border-slate-100 last:border-0">
-                        <td className="py-3.5 pr-3 text-slate-600 whitespace-nowrap">
-                          {row.dateLabel}
-                          {row.dateHint && (
-                            <span className="block text-[11px] font-semibold text-slate-500">{row.dateHint}</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 pr-3 font-mono text-xs text-slate-800">{row.orderNumber}</td>
-                        <td className="py-3.5 pr-3 font-semibold text-slate-800">
-                          {row.packageName}
-                          {row.installmentLabel && (
-                            <span className="block text-[11px] font-semibold text-slate-500">{row.installmentLabel}</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 pr-3 text-slate-600">
-                          {row.method}
-                          {row.cardLast4 ? ` •••• ${row.cardLast4}` : ""}
-                        </td>
-                        <td className="py-3.5 pr-3 font-bold text-slate-900">{formatMoney(row.amount)}</td>
-                        <td className="py-3.5 pr-3">
-                          <span
-                            className={cn(
-                              "inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold border",
-                              row.status === "paid"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : row.status === "due"
-                                  ? "bg-amber-50 text-amber-800 border-amber-200"
-                                  : "bg-slate-50 text-slate-600 border-slate-200",
-                            )}
-                          >
-                            {row.status === "paid" ? "Paid" : row.status === "due" ? "Due" : "Upcoming"}
-                          </span>
-                        </td>
-                        <td className="py-3.5 text-right">
-                          {row.attemptId ? (
-                            <button
-                              type="button"
-                              onClick={() => void downloadPaidInvoicePdf(row.orderId, row.orderNumber, row.attemptId)}
-                              className="inline-flex items-center gap-1 text-sm font-bold text-[#B5111B] hover:underline"
-                            >
-                              <FileTextIcon className="w-4 h-4" weight="bold" />
-                              Invoice PDF
-                            </button>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="md:hidden divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
-                {scheduleRows.map((row) => (
-                  <div key={row.key} className="p-4 space-y-2 bg-white">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-bold text-slate-900">{formatMoney(row.amount)}</div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          {row.dateLabel}
-                          {row.dateHint ? ` · ${row.dateHint}` : ""} · {row.orderNumber}
-                        </div>
-                      </div>
-                      <span
-                        className={cn(
-                          "inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0",
-                          row.status === "paid"
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : row.status === "due"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-slate-50 text-slate-600 border-slate-200",
-                        )}
-                      >
-                        {row.status === "paid" ? "Paid" : row.status === "due" ? "Due" : "Upcoming"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
-                      <div className="min-w-0">
-                        <span className="font-semibold text-slate-800">
-                          {row.packageName}
-                          {row.installmentLabel ? ` (${row.installmentLabel})` : ""}
-                        </span>
-                        <span className="text-slate-400"> · </span>
-                        {row.method}
-                        {row.cardLast4 ? ` •••• ${row.cardLast4}` : ""}
-                      </div>
-                      {row.attemptId && (
-                        <button
-                          type="button"
-                          onClick={() => void downloadPaidInvoicePdf(row.orderId, row.orderNumber, row.attemptId)}
-                          className="inline-flex items-center gap-1 font-bold text-[#B5111B] shrink-0"
-                        >
-                          <FileTextIcon className="w-3.5 h-3.5" weight="bold" />
-                          Invoice PDF
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-2.5">
-                Each installment is paid by invoice / mail check. When Rose Associates records a payment, that
-                installment&apos;s invoice is emailed to you.
-              </p>
-            </section>
           )}
 
           {/* Account + Subscription */}
@@ -778,6 +650,131 @@ export default function CustomerProfilePage() {
               )}
             </section>
           </div>
+
+          {scheduleRows.length > 0 && (
+            <section className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-2xs">
+              <SectionTitle className="mb-3">Payment Schedule</SectionTitle>
+              <div className="hidden md:block overflow-x-auto -mx-1">
+                <table className="w-full text-left text-sm min-w-[800px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                      <th className="py-3 pr-3 font-extrabold">Date</th>
+                      <th className="py-3 pr-3 font-extrabold">Order</th>
+                      <th className="py-3 pr-3 font-extrabold">Package</th>
+                      <th className="py-3 pr-3 font-extrabold">Payment Method</th>
+                      <th className="py-3 pr-3 font-extrabold">Amount</th>
+                      <th className="py-3 pr-3 font-extrabold">Status</th>
+                      <th className="py-3 font-extrabold text-right">Invoice</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scheduleRows.map((row) => (
+                      <tr key={row.key} className="border-b border-slate-100 last:border-0">
+                        <td className="py-3.5 pr-3 text-slate-600 whitespace-nowrap">
+                          {row.dateLabel}
+                          {row.dateHint && (
+                            <span className="block text-[11px] font-semibold text-slate-500">{row.dateHint}</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 pr-3 font-mono text-xs text-slate-800">{row.orderNumber}</td>
+                        <td className="py-3.5 pr-3 font-semibold text-slate-800">
+                          {row.packageName}
+                          {row.installmentLabel && (
+                            <span className="block text-[11px] font-semibold text-slate-500">{row.installmentLabel}</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 pr-3 text-slate-600">
+                          {row.method}
+                          {row.cardLast4 ? ` •••• ${row.cardLast4}` : ""}
+                        </td>
+                        <td className="py-3.5 pr-3 font-bold text-slate-900">{formatMoney(row.amount)}</td>
+                        <td className="py-3.5 pr-3">
+                          <span
+                            className={cn(
+                              "inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold border",
+                              row.status === "paid"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : row.status === "due"
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-slate-50 text-slate-600 border-slate-200",
+                            )}
+                          >
+                            {row.status === "paid" ? "Paid" : row.status === "due" ? "Due" : "Upcoming"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 text-right">
+                          {row.attemptId ? (
+                            <button
+                              type="button"
+                              onClick={() => void downloadPaidInvoicePdf(row.orderId, row.orderNumber, row.attemptId)}
+                              className="inline-flex items-center gap-1 text-sm font-bold text-[#B5111B] hover:underline"
+                            >
+                              <FileTextIcon className="w-4 h-4" weight="bold" />
+                              Invoice PDF
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="md:hidden divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+                {scheduleRows.map((row) => (
+                  <div key={row.key} className="p-4 space-y-2 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">{formatMoney(row.amount)}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {row.dateLabel}
+                          {row.dateHint ? ` · ${row.dateHint}` : ""} · {row.orderNumber}
+                        </div>
+                      </div>
+                      <span
+                        className={cn(
+                          "inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0",
+                          row.status === "paid"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : row.status === "due"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-slate-50 text-slate-600 border-slate-200",
+                        )}
+                      >
+                        {row.status === "paid" ? "Paid" : row.status === "due" ? "Due" : "Upcoming"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-800">
+                          {row.packageName}
+                          {row.installmentLabel ? ` (${row.installmentLabel})` : ""}
+                        </span>
+                        <span className="text-slate-400"> · </span>
+                        {row.method}
+                        {row.cardLast4 ? ` •••• ${row.cardLast4}` : ""}
+                      </div>
+                      {row.attemptId && (
+                        <button
+                          type="button"
+                          onClick={() => void downloadPaidInvoicePdf(row.orderId, row.orderNumber, row.attemptId)}
+                          className="inline-flex items-center gap-1 font-bold text-[#B5111B] shrink-0"
+                        >
+                          <FileTextIcon className="w-3.5 h-3.5" weight="bold" />
+                          Invoice PDF
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-2.5">
+                Each installment is paid by invoice / mail check. When Rose Associates records a payment, that
+                installment&apos;s invoice is emailed to you.
+              </p>
+            </section>
+          )}
 
           {/* My Projects */}
           <section className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-2xs">

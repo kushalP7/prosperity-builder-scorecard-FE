@@ -26,6 +26,36 @@ const REFRESH_TOKEN_KEY = 'rose_refresh_token';
 
 let isRefreshing = false;
 let refreshPromise: Promise<string | null> | null = null;
+let sessionInvalidating = false;
+
+type SessionExpiredListener = () => void;
+const sessionExpiredListeners = new Set<SessionExpiredListener>();
+
+/** Subscribe to hard session loss (refresh failed / revoked). Returns unsubscribe. */
+export function onSessionExpired(listener: SessionExpiredListener): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+/** Clear tokens and notify the app store so UI stops looking “logged in”. */
+export function invalidateSession(): void {
+  if (sessionInvalidating) return;
+  sessionInvalidating = true;
+  try {
+    authStorage.clearTokens();
+    sessionExpiredListeners.forEach((listener) => {
+      try {
+        listener();
+      } catch {
+        /* ignore listener errors */
+      }
+    });
+  } finally {
+    sessionInvalidating = false;
+  }
+}
 
 export const authStorage = {
   getAccessToken(): string | null {
@@ -69,7 +99,6 @@ async function attemptTokenRefresh(): Promise<string | null> {
       });
 
       if (!res.ok) {
-        authStorage.clearTokens();
         return null;
       }
 
@@ -83,7 +112,6 @@ async function attemptTokenRefresh(): Promise<string | null> {
       }
       return null;
     } catch {
-      authStorage.clearTokens();
       return null;
     } finally {
       isRefreshing = false;
@@ -123,6 +151,8 @@ export async function apiFetch(
         retryHeaders.set('Authorization', `Bearer ${newToken}`);
         return fetch(url, { ...options, headers: retryHeaders });
       }
+      // Access/refresh unusable — drop fake “logged in” UI state
+      invalidateSession();
     }
 
     return response;

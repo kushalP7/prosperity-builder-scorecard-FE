@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { Project, AppSettings, TemplateSection, TemplateCategory, TemplateGroup, TemplateColumn, DataRecord, AnalyticsWidget } from '../lib/types';
-import { apiClient } from '../lib/api';
+import { apiClient, invalidateSession, onSessionExpired } from '../lib/api';
 import { toast } from '../components/ui/toast';
 
 export interface User {
@@ -192,7 +192,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     logout: async () => {
       await apiClient.logout();
-      set({ isAuthenticated: false, currentUser: null });
+      set({ isAuthenticated: false, currentUser: null, projects: [], projectsLoaded: false, activeProject: null });
       toast.info('Logged out successfully.');
     },
 
@@ -307,9 +307,11 @@ export const useAppStore = create<AppState>((set, get) => {
             if (typeof window !== 'undefined') {
               localStorage.setItem('rose_auth_user', JSON.stringify(userProfile));
             }
+          } else if (get().isAuthenticated) {
+            invalidateSession();
           }
         } catch {
-          // Keep current stored auth state
+          if (get().isAuthenticated) invalidateSession();
         } finally {
           initializePromise = null;
         }
@@ -823,4 +825,15 @@ export const useAppStore = create<AppState>((set, get) => {
       await apiClient.deleteColumn(columnId);
     }
   };
+});
+
+// Keep Zustand in sync when access+refresh tokens are no longer usable
+onSessionExpired(() => {
+  useAppStore.setState({
+    isAuthenticated: false,
+    currentUser: null,
+    projects: [],
+    projectsLoaded: false,
+    activeProject: null,
+  });
 });
