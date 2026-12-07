@@ -96,9 +96,9 @@ export function HeroSection() {
               className="space-y-1 lg:space-y-1 max-w-xl hero-reveal-item"
               style={{ ["--hero-delay" as string]: "400ms" }}
             >
-              <h3 className="text-sm sm:text-base lg:text-sm xl:text-base 2xl:text-lg font-black text-white tracking-tight leading-snug">
+              <h2 className="text-sm sm:text-base lg:text-sm xl:text-base 2xl:text-lg font-black text-white tracking-tight leading-snug">
                 90+ Data Points Simplified into the Insights That Matter<span className="text-[#E11D48]">.</span>
-              </h3>
+              </h2>
               <p className="text-[11px] sm:text-xs lg:text-[11px] xl:text-xs 2xl:text-sm text-rose-200/90 font-normal leading-normal">
                 Turn Municipal Spending into Measurable Quality of Life Gains with this helpful tool.
               </p>

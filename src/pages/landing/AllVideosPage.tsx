@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
-import { Link, useRouter, useSearchParams } from "@/lib/router-compat";
+import { Link, useSearchParams } from "@/lib/router-compat";
 import {
   PlayIcon,
   FilmSlateIcon,
@@ -15,6 +15,7 @@ import {
   LandingMediaItem,
   mediaApi,
 } from "@/lib/media-api";
+import { applyMediaRouteSeo } from "@/lib/seo";
 
 function getYouTubeVideoId(url?: string): string | null {
   if (!url) return null;
@@ -63,7 +64,6 @@ function getEpisodeBadge(title?: string, index = 0): string {
 type VideoCategory = "luminaries" | "additional" | "all";
 
 function ViewAllVideosContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const categoryParam = searchParams.get("category");
 
@@ -125,10 +125,10 @@ function ViewAllVideosContent() {
     });
   }, [items, activeCategory]);
 
-  const handleCardClick = (videoId: string) => {
-    // Option A: Navigate to /videos?id=[id] to play in main spotlight player
-    router.push(`/videos?id=${encodeURIComponent(videoId)}`);
-  };
+  useEffect(() => {
+    if (loading) return;
+    applyMediaRouteSeo("/videos/all", filteredVideos);
+  }, [loading, filteredVideos]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans flex flex-col">
@@ -140,7 +140,7 @@ function ViewAllVideosContent() {
         <section className="bg-white border-b border-slate-200 py-8 sm:py-10">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <Link
-              href="/videos"
+              href={activeCategory === "additional" ? "/additional-videos" : activeCategory === "luminaries" ? "/luminaries-podcasts" : "/report"}
               className="inline-flex items-center gap-1.5 text-xs font-bold text-[#B5111B] hover:text-[#8F0D15] hover:underline mb-4 transition-colors group cursor-pointer"
             >
               <ArrowLeftIcon weight="bold" className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
@@ -212,7 +212,7 @@ function ViewAllVideosContent() {
                 All currently published episodes are featured on the main video showcase, or new episodes have not yet been published.
               </p>
               <Link
-                href="/videos"
+                href="/report"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#B5111B] text-white hover:bg-[#8F0D15] transition mt-2 cursor-pointer shadow-xs"
               >
                 <span>Return to Featured Videos</span>
@@ -226,11 +226,14 @@ function ViewAllVideosContent() {
                   getYouTubeThumbnail(vid.sourceUrl) ||
                   "https://images.unsplash.com/photo-1556761175-5973dc0f32e7?w=600&auto=format&fit=crop&q=80";
                 const epBadge = getEpisodeBadge(vid.title, idx + 1);
+                const cat = (vid.category || "").toLowerCase();
+                const isAdd = cat.includes("additional") || cat.includes("special");
+                const targetHref = `${isAdd ? "/additional-videos" : "/luminaries-podcasts"}?id=${encodeURIComponent(vid.id)}`;
 
                 return (
-                  <div
+                  <Link
                     key={vid.id}
-                    onClick={() => handleCardClick(vid.id)}
+                    href={targetHref}
                     className="group cursor-pointer flex flex-col text-left transition rounded-2xl p-2.5 -m-2.5 hover:bg-white hover:shadow-md border border-transparent hover:border-slate-100"
                   >
                     {/* 16:9 Thumbnail Box */}
@@ -277,7 +280,7 @@ function ViewAllVideosContent() {
                         <span className="truncate">{vid.category || "Luminaries"}</span>
                       </div>
                     </div>
-                  </div>
+                  </Link>
                 );
               })}
             </div>

@@ -147,7 +147,7 @@ export function RoseReportFeaturedSection() {
               </a>
 
               <Link
-                href="/reports"
+                href="/reports/all"
                 className="inline-flex items-center justify-center px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-600 hover:text-[#B5111B] transition-colors"
               >
                 View all reports

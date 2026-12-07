@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Link, useParams } from "@/lib/router-compat"
+import { Link, useParams, useSearchParams } from "@/lib/router-compat"
 import { 
   FileTextIcon, 
   DownloadSimpleIcon, 
@@ -12,6 +12,16 @@ import { RoseLoader } from "@/components/ui/loader"
 import { LandingHeader } from "@/components/landing/LandingHeader"
 import { LandingFooter } from "@/components/landing/LandingFooter"
 import { reportsApi, LandingReportItem } from "@/lib/reports-api"
+import { useAppStore } from "@/store"
+import { hasPermission } from "@/lib/permissions"
+import {
+  applyDocumentSeo,
+  buildBreadcrumbJsonLd,
+  DEFAULT_OG_IMAGE,
+  SITE_NAME,
+  SITE_URL,
+  toAbsoluteUrl,
+} from "@/lib/seo"
 
 // Fallback demo dataset for Summer 2026 report matching roseassociates.com/rose-report-summer-2026/
 const FALLBACK_SUMMER_REPORT: LandingReportItem = {
@@ -51,7 +61,14 @@ const FALLBACK_SUMMER_REPORT: LandingReportItem = {
 
 export default function ReportDetailPage() {
   const params = useParams()
+  const searchParams = useSearchParams()
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug
+  const isPreviewRequested =
+    searchParams.get("preview") === "1" || searchParams.get("preview") === "true"
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated)
+  const currentUser = useAppStore((s) => s.currentUser)
+  const canPreviewDraft =
+    isPreviewRequested && isAuthenticated && hasPermission(currentUser?.role, "manage_cms")
 
   const [report, setReport] = React.useState<LandingReportItem | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -59,7 +76,11 @@ export default function ReportDetailPage() {
 
   React.useEffect(() => {
     async function loadReport() {
-      if (!slug) return
+      if (!slug) {
+        setReport(null)
+        setLoading(false)
+        return
+      }
       setLoading(true)
       try {
         const rawData: any = await reportsApi.getReportBySlug(slug)
@@ -67,18 +88,87 @@ export default function ReportDetailPage() {
         const fetchedReport = (rawData && rawData.data) ? rawData.data : rawData
         if (fetchedReport && (fetchedReport.title || fetchedReport.id)) {
           setReport(fetchedReport)
-        } else {
+        } else if (slug === FALLBACK_SUMMER_REPORT.slug) {
           setReport(FALLBACK_SUMMER_REPORT)
+        } else {
+          setReport(null)
         }
-      } catch (err) {
-        console.warn("Using fallback report for slug:", slug, err)
-        setReport(FALLBACK_SUMMER_REPORT)
+      } catch (err: any) {
+        const status = err?.status
+        const message = String(err?.message || "")
+        const isNotFound = status === 404 || /not found/i.test(message)
+        if (!isNotFound || slug === FALLBACK_SUMMER_REPORT.slug) {
+          console.warn("Using fallback report for slug:", slug, err)
+          setReport(FALLBACK_SUMMER_REPORT)
+        } else {
+          setReport(null)
+        }
       } finally {
         setLoading(false)
       }
     }
     loadReport()
   }, [slug])
+
+  React.useEffect(() => {
+    if (loading) return
+    const canonicalPath = `/report/${report?.slug || slug || report?.id || ""}`.replace(/\/+$/, "") || "/reports/all"
+    const isDraftBlocked = report?.status === "draft" && !canPreviewDraft
+    if (!report || isDraftBlocked) {
+      applyDocumentSeo({
+        title:
+          report?.status === "draft"
+            ? "Report Currently in Draft Mode | Rose Associates"
+            : "Report Not Found | Rose Associates",
+        description:
+          report?.status === "draft"
+            ? "This report is currently a draft and has not been published to the public."
+            : "The requested report could not be found.",
+        canonicalPath,
+        noindex: true,
+      })
+      return
+    }
+    const desc =
+      report.subtitle ||
+      report.summary ||
+      `Market intelligence and scorecard report by ${SITE_NAME}.`
+    const img = toAbsoluteUrl(report.coverImage, DEFAULT_OG_IMAGE)
+    const canonicalUrl = `${SITE_URL}${canonicalPath}`
+    const authorName = report.author?.trim()
+    const authorSchema =
+      authorName && !/team|rose associates/i.test(authorName)
+        ? { "@type": "Person", name: authorName }
+        : { "@type": "Organization", name: authorName || SITE_NAME }
+
+    applyDocumentSeo({
+      title: `${report.title} | Rose Associates`,
+      description: desc,
+      canonicalPath,
+      ogType: "article",
+      image: img,
+      noindex: report.status === "draft" || isPreviewRequested,
+      jsonLd: [
+        {
+          "@type": "Article",
+          headline: report.title,
+          description: desc,
+          image: img,
+          url: canonicalUrl,
+          mainEntityOfPage: canonicalUrl,
+          datePublished: report.publishedAt || undefined,
+          dateModified: report.updatedAt || report.publishedAt || undefined,
+          author: authorSchema,
+          publisher: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
+        },
+        buildBreadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Published Reports", path: "/reports/all" },
+          { name: report.title, path: canonicalPath },
+        ]),
+      ],
+    })
+  }, [loading, report, slug, canPreviewDraft, isPreviewRequested])
 
   const handleShare = () => {
     if (typeof window !== "undefined") {
@@ -92,7 +182,7 @@ export default function ReportDetailPage() {
     return <RoseLoader fullScreen />
   }
 
-  if (!report || report.status === "draft") {
+  if (!report || (report.status === "draft" && !canPreviewDraft)) {
     return (
       <div className="min-h-screen bg-white text-slate-900 flex flex-col">
         <LandingHeader />
@@ -108,7 +198,7 @@ export default function ReportDetailPage() {
               ? "This report is currently a draft and has not been published to the public." 
               : "The requested report could not be found or has been removed."}
           </p>
-          <Link href="/reports" className="px-5 py-2.5 bg-[#B5111B] text-white rounded-xl text-xs font-bold shadow-xs">
+          <Link href="/reports/all" className="px-5 py-2.5 bg-[#B5111B] text-white rounded-xl text-xs font-bold shadow-xs">
             Browse Published Reports
           </Link>
         </div>
@@ -122,6 +212,11 @@ export default function ReportDetailPage() {
       <LandingHeader />
 
       <main className="flex-1">
+        {report.status === "draft" && canPreviewDraft && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-xs font-bold text-amber-800">
+            CMS Draft Preview — This report is currently in draft mode and not visible to the public.
+          </div>
+        )}
         
         {/* 1. HERO SHOWCASE BANNER SECTION (Matching authentic Rose Associates report page design) */}
         <section className="bg-slate-50/60 py-8 sm:py-12 border-b border-slate-200/80">
@@ -130,7 +225,7 @@ export default function ReportDetailPage() {
             {/* Back to Reports Link */}
             <div>
               <Link
-                href="/reports"
+                href="/reports/all"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#B5111B] transition-colors"
               >
                 <ArrowLeftIcon weight="bold" className="w-4 h-4" />

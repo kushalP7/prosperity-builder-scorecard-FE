@@ -24,9 +24,9 @@ export function LandingFooter() {
                 <ShieldCheckIcon weight="duotone" className="w-5.5 h-5.5 text-white" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h4 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
+                <h2 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
                   VERIFIED DATA QUALITY ASSURANCE
-                </h4>
+                </h2>
                 <p className="text-[11.5px] text-rose-100/90 leading-relaxed font-medium">
                   Our data is meticulously collected, validated, and
                   continuously verified from trusted sources.
@@ -40,9 +40,9 @@ export function LandingFooter() {
                 <CheckCircleIcon weight="duotone" className="w-5.5 h-5.5 text-white" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h4 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
+                <h2 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
                   TRUSTED SOURCES
-                </h4>
+                </h2>
                 <p className="text-[11.5px] text-rose-100/90 leading-relaxed font-medium">
                   Data from authoritative public, proprietary and government
                   providers you can rely on.
@@ -56,9 +56,9 @@ export function LandingFooter() {
                 <ArrowsClockwiseIcon weight="duotone" className="w-5.5 h-5.5 text-white" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h4 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
+                <h2 className="text-xs font-black uppercase tracking-wider text-white leading-tight">
                   CONTINUOUS MONITORING
-                </h4>
+                </h2>
                 <p className="text-[11.5px] text-rose-100/90 leading-relaxed font-medium">
                   Regular updates and quality assurance across all scorecards.
                 </p>
@@ -174,7 +174,7 @@ export function LandingFooter() {
               </li>
               <li>
                 <Link
-                  href="/reports"
+                  href="/reports/all"
                   className="hover:text-white transition-colors flex items-center gap-2 group"
                 >
                   <CaretRightIcon className="w-3.5 h-3.5 text-[#E11D48] group-hover:translate-x-0.5 transition-transform shrink-0" />
@@ -242,7 +242,7 @@ export function LandingFooter() {
               </li>
               <li>
                 <Link
-                  href="/videos"
+                  href="/report"
                   className="hover:text-white transition-colors flex items-center gap-2 group"
                 >
                   <CaretRightIcon className="w-3.5 h-3.5 text-[#E11D48] group-hover:translate-x-0.5 transition-transform shrink-0" />

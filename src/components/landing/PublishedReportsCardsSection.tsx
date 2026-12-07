@@ -110,7 +110,7 @@ export function PublishedReportsCardsSection({ embedded = false }: PublishedRepo
         </div>
 
         <Link
-          href="/reports"
+          href="/reports/all"
           className="text-xs font-semibold text-slate-600 hover:text-[#B5111B] transition-colors"
         >
           View All Reports

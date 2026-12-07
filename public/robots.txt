@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+
+Disallow: /login
+Disallow: /set-password
+Disallow: /checkout
+Disallow: /profile
+Disallow: /projects
+Disallow: /orders
+Disallow: /payments
+Disallow: /users
+Disallow: /inquiries
+Disallow: /settings
+Disallow: /landing-cms
+Disallow: /section-maker
+Disallow: /analytics
+Disallow: /analytics-maker
+Disallow: /overall-analytics
+
+Sitemap: https://roseassociates.com/sitemap.xml

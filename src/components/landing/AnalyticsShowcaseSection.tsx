@@ -18,9 +18,9 @@ export function AnalyticsShowcaseSection() {
         
         {/* Centered Top Header */}
         <div className="text-center mx-auto space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
             Executive Analytics & <span className="text-[#B5111B]">Scorecard Insights</span>
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-slate-600 font-normal whitespace-nowrap">
             Real-time score speedometers, radar analysis, module insights, and trend visualizations - all in one place.
           </p>
@@ -62,7 +62,7 @@ export function AnalyticsShowcaseSection() {
                 {f.icon}
               </div>
               <div className="space-y-0.5 min-w-0">
-                <h4 className="text-xs font-bold text-slate-900 truncate">{f.title}</h4>
+                <h2 className="text-xs font-bold text-slate-900 truncate">{f.title}</h2>
                 <p className="text-[11px] text-slate-500 leading-tight">{f.desc}</p>
               </div>
             </div>

@@ -290,7 +290,7 @@ export function MediaForm({ mediaId }: MediaFormProps) {
         {/* Action Buttons */}
         <div className="flex items-center gap-2 justify-end shrink-0">
           <Link
-            href="/videos"
+            href="/report"
             target="_blank"
             className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-all flex items-center gap-1.5"
           >

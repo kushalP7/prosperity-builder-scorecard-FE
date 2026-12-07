@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import { ArrowUpIcon } from "@phosphor-icons/react"
-import { RoseLoader } from "@/components/ui/loader"
 
 import { LandingHeader } from "@/components/landing/LandingHeader"
 import { HeroSection } from "@/components/landing/HeroSection"
@@ -14,31 +13,24 @@ import { PublishedReportsCardsSection } from "@/components/landing/PublishedRepo
 import { LandingFooter } from "@/components/landing/LandingFooter"
 
 export default function LandingPage() {
-  const [mounted, setMounted] = React.useState(false)
   const [showScrollTop, setShowScrollTop] = React.useState(false)
-
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
 
   // Do not auto-redirect authenticated users away from marketing home —
   // that caused unpaid customers: / → /projects → /checkout bounce loop.
 
   React.useEffect(() => {
-    if (mounted) {
-      const hash = window.location.hash
-      if (hash) {
-        const id = hash.replace("#", "")
-        const timer = setTimeout(() => {
-          const el = document.getElementById(id)
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth" })
-          }
-        }, 150)
-        return () => clearTimeout(timer)
-      }
+    const hash = window.location.hash
+    if (hash) {
+      const id = hash.replace("#", "")
+      const timer = setTimeout(() => {
+        const el = document.getElementById(id)
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth" })
+        }
+      }, 150)
+      return () => clearTimeout(timer)
     }
-  }, [mounted])
+  }, [])
 
   React.useEffect(() => {
     const handleScroll = () => {
@@ -54,10 +46,6 @@ export default function LandingPage() {
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" })
-  }
-
-  if (!mounted) {
-    return <RoseLoader fullScreen />
   }
 
   return (

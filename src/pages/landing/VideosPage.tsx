@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
-import { Link, useSearchParams } from "@/lib/router-compat";
+import { Link, usePathname, useRouter, useSearchParams } from "@/lib/router-compat";
 import {
   PlayIcon,
   FilmSlateIcon,
@@ -23,6 +23,7 @@ import {
   extractIframeHeight,
   isAudioIframe,
 } from "@/lib/media-api";
+import { applyMediaRouteSeo } from "@/lib/seo";
 import { CustomAudioPlayer } from "@/components/media/CustomAudioPlayer";
 import { RoseReportFeaturedSection } from "@/components/media/RoseReportFeaturedSection";
 
@@ -120,19 +121,29 @@ function getGuestName(title?: string): string | null {
 
 type MediaTab = "rose-report" | "luminaries" | "reports" | "audio" | "additional";
 
-const MEDIA_TABS: { id: MediaTab; label: string }[] = [
-  { id: "rose-report", label: "The Rose Report" },
-  { id: "luminaries", label: "Luminaries Podcasts" },
-  { id: "reports", label: "PDF Market Reports" },
-  { id: "audio", label: "Audio Podcasts" },
-  { id: "additional", label: "Additional Videos & Podcasts" },
+const MEDIA_TABS: { id: MediaTab; label: string; path: string }[] = [
+  { id: "rose-report", label: "The Rose Report", path: "/report" },
+  { id: "luminaries", label: "Luminaries Podcasts", path: "/luminaries-podcasts" },
+  { id: "reports", label: "PDF Market Reports", path: "/pdf-market-reports" },
+  { id: "audio", label: "Audio Podcasts", path: "/audio-podcasts" },
+  { id: "additional", label: "Additional Videos & Podcasts", path: "/additional-videos" },
 ];
 
+const PATH_TO_MEDIA_TAB: Record<string, MediaTab> = {
+  "/report": "rose-report",
+  "/luminaries-podcasts": "luminaries",
+  "/pdf-market-reports": "reports",
+  "/audio-podcasts": "audio",
+  "/additional-videos": "additional",
+};
+
 function MediaSphereContent() {
+  const pathname = usePathname();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [items, setItems] = useState<LandingMediaItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<MediaTab>("rose-report");
+  const activeTab: MediaTab = PATH_TO_MEDIA_TAB[pathname] ?? "rose-report";
 
   // Luminaries states
   const [selectedLuminariesVideo, setSelectedLuminariesVideo] = useState<LandingMediaItem | null>(null);
@@ -177,52 +188,48 @@ function MediaSphereContent() {
     loadData();
   }, []);
 
-  // Handle direct navigation via URL query parameter ?id=... or ?tab=...
+  // Handle legacy /videos redirects and direct navigation via ?id=... or ?tab=...
   useEffect(() => {
     const tabParam = searchParams.get("tab") as MediaTab | null;
-    if (tabParam && ["rose-report", "luminaries", "additional", "reports", "audio"].includes(tabParam)) {
-      setActiveTab(tabParam);
+    const targetId = searchParams.get("id");
+
+    if (pathname === "/videos" && !targetId) {
+      const matched = MEDIA_TABS.find((t) => t.id === tabParam);
+      router.replace(matched ? matched.path : "/report");
+      return;
     }
 
-    const targetId = searchParams.get("id");
     if (!targetId) return;
 
-    const existing = items.find((i) => i.id === targetId);
-    if (existing) {
-      const cat = (existing.category || "").toLowerCase();
+    const activateVideo = (mediaItem: LandingMediaItem) => {
+      const cat = (mediaItem.category || "").toLowerCase();
       const isAdd = cat.includes("additional") || cat.includes("special");
+      const targetPath = isAdd ? "/additional-videos" : "/luminaries-podcasts";
+      if (pathname !== targetPath) {
+        router.replace(`${targetPath}?id=${encodeURIComponent(targetId)}`);
+        return;
+      }
       if (isAdd) {
-        setActiveTab("additional");
-        setSelectedAdditionalVideo(existing);
+        setSelectedAdditionalVideo(mediaItem);
         setIsPlayingAdditional(true);
       } else {
-        setActiveTab("luminaries");
-        setSelectedLuminariesVideo(existing);
+        setSelectedLuminariesVideo(mediaItem);
         setIsPlayingLuminaries(true);
       }
       setTimeout(() => {
         document.getElementById("video-spotlight-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 100);
+    };
+
+    const existing = items.find((i) => i.id === targetId);
+    if (existing) {
+      activateVideo(existing);
     } else if (!loading) {
       mediaApi.getMediaById(targetId).then((mediaItem) => {
-        if (!mediaItem) return;
-        const cat = (mediaItem.category || "").toLowerCase();
-        const isAdd = cat.includes("additional") || cat.includes("special");
-        if (isAdd) {
-          setActiveTab("additional");
-          setSelectedAdditionalVideo(mediaItem);
-          setIsPlayingAdditional(true);
-        } else {
-          setActiveTab("luminaries");
-          setSelectedLuminariesVideo(mediaItem);
-          setIsPlayingLuminaries(true);
-        }
-        setTimeout(() => {
-          document.getElementById("video-spotlight-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 100);
+        if (mediaItem) activateVideo(mediaItem);
       }).catch(console.error);
     }
-  }, [searchParams, items, loading]);
+  }, [pathname, router, searchParams, items, loading]);
 
   // Video subsets
   const luminariesVideos = useMemo(() => {
@@ -244,6 +251,20 @@ function MediaSphereContent() {
   // Audio and PDF items
   const audios = useMemo(() => items.filter((i) => i.mediaType === "audio"), [items]);
   const documents = useMemo(() => items.filter((i) => i.mediaType === "document"), [items]);
+
+  // Enrich route SEO with VideoObject / PodcastSeries once media items are available
+  useEffect(() => {
+    if (loading) return;
+    const tabItems =
+      activeTab === "luminaries"
+        ? luminariesVideos
+        : activeTab === "additional"
+          ? additionalVideos
+          : activeTab === "audio"
+            ? audios
+            : items;
+    applyMediaRouteSeo(pathname, tabItems);
+  }, [loading, pathname, activeTab, items, luminariesVideos, additionalVideos, audios]);
 
   const getEmbedUrl = (item: LandingMediaItem | null, autoplay = false) => {
     if (!item?.sourceUrl) return null;
@@ -288,14 +309,13 @@ function MediaSphereContent() {
             </p>
 
             {/* TAB SELECTION MENU */}
-            <div className="pt-2 sm:pt-4 flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
+            <nav aria-label="Media Sphere Sections" className="pt-2 sm:pt-4 flex items-center justify-center gap-2 sm:gap-3 flex-wrap">
               {MEDIA_TABS.map((tab) => {
                 const isActive = activeTab === tab.id;
                 return (
-                  <button
+                  <Link
                     key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
+                    href={tab.path}
                     className={`px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer select-none ${
                       isActive
                         ? "bg-[#B5111B] text-white shadow-sm border border-[#B5111B]"
@@ -303,10 +323,10 @@ function MediaSphereContent() {
                     }`}
                   >
                     {tab.label}
-                  </button>
+                  </Link>
                 );
               })}
-            </div>
+            </nav>
           </div>
         </section>
 

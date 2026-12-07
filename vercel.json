@@ -1,6 +1,48 @@
 {
   "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/videos",
+      "missing": [{ "type": "query", "key": "id" }],
+      "destination": "/report",
+      "statusCode": 301
+    },
+    {
+      "source": "/reports",
+      "destination": "/reports/all",
+      "statusCode": 301
+    },
+    {
+      "source": "/pricing",
+      "destination": "/contact",
+      "statusCode": 301
+    },
+    {
+      "source": "/enterprise-contact",
+      "destination": "/contact",
+      "statusCode": 301
+    },
+    {
+      "source": "/projects-portfolio",
+      "destination": "/project-portfolio",
+      "statusCode": 301
+    },
+    {
+      "source": "/report-showcase",
+      "destination": "/prosperity-builder-scorecard",
+      "statusCode": 301
+    },
+    {
+      "source": "/services",
+      "destination": "/#services",
+      "statusCode": 301
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
     {
       "source": "/(.*)",
       "destination": "/index.html"

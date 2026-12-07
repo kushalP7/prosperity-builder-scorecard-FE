@@ -59,12 +59,6 @@ export function LandingHeader() {
       href: "/prosperity-builder-scorecard",
       icon: CertificateIcon,
     },
-    // {
-    //   name: "Categories",
-    //   description: "12 core community performance modules",
-    //   href: "/categories",
-    //   icon: Layers,
-    // },
     {
       name: "Executive Analytics",
       description: "Cross-jurisdiction data dashboards & insights",
@@ -103,7 +97,7 @@ export function LandingHeader() {
       dropdownKey: "scorecard" as const,
     },
     { name: "Projects", href: "/project-portfolio" },
-    { name: "Media Sphere", href: "/videos" },
+    { name: "Media Sphere", href: "/report" },
     { name: "About Us", href: "/about" },
     {
       name: "Contact Us",
@@ -115,7 +109,6 @@ export function LandingHeader() {
 
   const isScorecardActive =
     pathname === "/prosperity-builder-scorecard" ||
-    pathname.startsWith("/categories") ||
     pathname.startsWith("/pricing") ||
     pathname.startsWith("/executive-analytics")
 
@@ -151,13 +144,21 @@ export function LandingHeader() {
     }
   }
 
+  const isMediaSphereActive =
+    pathname === "/report" ||
+    pathname === "/luminaries-podcasts" ||
+    pathname === "/pdf-market-reports" ||
+    pathname === "/audio-podcasts" ||
+    pathname === "/additional-videos" ||
+    pathname.startsWith("/videos")
+
   const isActive = (href: string) => {
     if (href === "/") return pathname === "/"
     if (href.startsWith("/#")) return false
     if (href === "/prosperity-builder-scorecard") return isScorecardActive
     if (href === "/executive-analytics" && pathname.startsWith("/executive-analytics")) return true
     if (href === "/project-portfolio" && pathname.startsWith("/project-portfolio")) return true
-    if (href === "/videos" && pathname.startsWith("/videos")) return true
+    if (href === "/report") return isMediaSphereActive
     if (href === "/about" && pathname.startsWith("/about")) return true
     return pathname === href
   }
@@ -381,9 +382,9 @@ export function LandingHeader() {
 
             {/* Media Sphere */}
             <Link
-              href="/videos"
+              href="/report"
               onClick={() => setMobileMenuOpen(false)}
-              className={`p-2.5 rounded-lg transition-colors ${pathname.startsWith("/videos")
+              className={`p-2.5 rounded-lg transition-colors ${isMediaSphereActive
                 ? "bg-red-50 text-[#B5111B] font-extrabold"
                 : "hover:bg-red-50 hover:text-[#B5111B]"
                 }`}

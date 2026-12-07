@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useLocation } from "react-router-dom"
 import { AppShell } from "@/components/layout/AppShell"
 import { ToastContainer } from "@/components/ui/toast"
 import { GlobalRoseLoader, RoseLoader } from "@/components/ui/loader"
+import { applyDocumentSeo, normalizeSeoPath, PUBLIC_ROUTE_SEO, SITE_NAME } from "@/lib/seo"
 
 // Feature Under Development Placeholder
 import { FeatureUnderDevelopmentPage } from "@/pages/common/FeatureUnderDevelopmentPage"
@@ -10,13 +11,9 @@ import { FeatureUnderDevelopmentPage } from "@/pages/common/FeatureUnderDevelopm
 // Public Landing Pages (LandingPage stays eager; every other page is code-split)
 import LandingPage from "@/pages/landing/LandingPage"
 const AboutPage = React.lazy(() => import("@/pages/landing/AboutPage"))
-const CategoriesPage = React.lazy(() => import("@/pages/landing/CategoriesPage"))
 const ExecutiveAnalyticsPage = React.lazy(() => import("@/pages/landing/ExecutiveAnalyticsPage"))
-const FrameworkPage = React.lazy(() => import("@/pages/landing/FrameworkPage"))
-const GlossaryPage = React.lazy(() => import("@/pages/landing/GlossaryPage"))
 const PricingPage = React.lazy(() => import("@/pages/landing/PricingPage"))
 const ContactPage = React.lazy(() => import("@/pages/landing/ContactPage"))
-const ProcessPage = React.lazy(() => import("@/pages/landing/ProcessPage"))
 const ProjectPortfolioPage = React.lazy(() => import("@/pages/landing/ProjectPortfolioPage"))
 const ProsperityBuilderScorecardPage = React.lazy(() => import("@/pages/landing/ProsperityBuilderScorecardPage"))
 const ReportsPage = React.lazy(() => import("@/pages/landing/ReportsPage"))
@@ -71,6 +68,27 @@ function ScrollToTop() {
   return null
 }
 
+function RouteSeoManager() {
+  const { pathname } = useLocation()
+  React.useEffect(() => {
+    const clean = normalizeSeoPath(pathname)
+    // Dynamic report detail pages (/report/:slug) apply their own article metadata once loaded
+    if (clean.startsWith("/report/")) return
+    const publicSeo = PUBLIC_ROUTE_SEO[clean]
+    if (publicSeo) {
+      applyDocumentSeo({ ...publicSeo, canonicalPath: clean })
+      return
+    }
+    applyDocumentSeo({
+      title: `${SITE_NAME} — Portal`,
+      description: "Rose Associates Prosperity Builder Scorecard® workspace.",
+      canonicalPath: clean,
+      noindex: true,
+    })
+  }, [pathname])
+  return null
+}
+
 function TrailingSlashRedirect({ children }: { children: React.ReactNode }) {
   const { pathname, search, hash } = useLocation()
   if (pathname.length > 1 && pathname.endsWith("/")) {
@@ -85,6 +103,7 @@ export function App() {
     <>
       <GlobalRoseLoader />
       <ScrollToTop />
+      <RouteSeoManager />
       <TrailingSlashRedirect>
       <AppShell>
         <React.Suspense fallback={<RoseLoader fullScreen />}>
@@ -92,20 +111,16 @@ export function App() {
           {/* Public Landing Pages */}
           <Route path="/" element={<LandingPage />} />
           <Route path="/about" element={<AboutPage />} />
-          <Route path="/categories" element={<CategoriesPage />} />
           <Route
             path="/executive-analytics"
             element={<ExecutiveAnalyticsPage />}
           />
-          <Route path="/framework" element={<FrameworkPage />} />
-          <Route path="/glossary" element={<GlossaryPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/enterprise-contact" element={<Navigate to="/contact" replace />} />
           <Route path="/checkout" element={<CheckoutPage />} />
           {/* KP */}
           {/* <Route path="/pricing" element={<PricingPage />} /> */}
           <Route path="/pricing" element={<Navigate to="/contact" replace />} />
-          <Route path="/process" element={<ProcessPage />} />
           <Route path="/project-portfolio" element={<ProjectPortfolioPage />} />
           <Route
             path="/projects-portfolio"
@@ -123,8 +138,14 @@ export function App() {
             path="/services"
             element={<Navigate to="/#services" replace />}
           />
-          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/reports/all" element={<ReportsPage />} />
+          <Route path="/reports" element={<Navigate to="/reports/all" replace />} />
+          <Route path="/report" element={<VideosPage />} />
           <Route path="/report/:slug" element={<ReportDetailPage />} />
+          <Route path="/luminaries-podcasts" element={<VideosPage />} />
+          <Route path="/pdf-market-reports" element={<VideosPage />} />
+          <Route path="/audio-podcasts" element={<VideosPage />} />
+          <Route path="/additional-videos" element={<VideosPage />} />
           <Route path="/videos" element={<VideosPage />} />
           <Route path="/videos/all" element={<AllVideosPage />} />
           {/* Auth */}

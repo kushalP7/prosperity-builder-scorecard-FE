@@ -89,7 +89,9 @@ async function handleResponse<T>(res: Response): Promise<T> {
       const text = await res.text();
       if (text) message = text;
     }
-    throw new Error(formatUserFriendlyErrorMessage(message));
+    const err = new Error(formatUserFriendlyErrorMessage(message)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
