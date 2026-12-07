@@ -44,39 +44,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
   const entitlementRefreshed = React.useRef(false)
 
-  const PUBLIC_ROUTES = [
-    "/",
-    "/login",
-    "/set-password",
-    "/checkout",
-    "/about",
-    "/contact",
-    "/enterprise-contact",
-    "/pricing",
-    "/services",
-    "/videos",
-    "/videos/all",
-    "/luminaries-podcasts",
-    "/pdf-market-reports",
-    "/audio-podcasts",
-    "/additional-videos",
-    "/report-showcase",
-    "/reports",
-    "/reports/all",
-    "/report",
-    "/project-portfolio",
-    "/projects-portfolio",
-    "/executive-analytics",
-    "/prosperity-builder-scorecard",
+  const PROTECTED_ROUTE_PREFIXES = [
+    "/profile",
+    "/overall-analytics",
+    "/analytics",
+    "/analytics-maker",
+    "/projects",
+    "/section-maker",
+    "/landing-cms",
+    "/orders",
+    "/payments",
+    "/users",
+    "/inquiries",
+    "/settings",
   ]
-  const isPublicPage =
-    PUBLIC_ROUTES.includes(pathname) ||
-    pathname.startsWith("/videos") ||
-    pathname.startsWith("/report/") ||
-    pathname.startsWith("/project-portfolio") ||
-    pathname.startsWith("/projects-portfolio") ||
-    pathname.startsWith("/executive-analytics") ||
-    pathname.startsWith("/prosperity-builder-scorecard")
+  const isProtectedRoute = PROTECTED_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+  const isPublicPage = !isProtectedRoute
 
   React.useEffect(() => {
     setMounted(true)
@@ -88,24 +73,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!mounted || !isAuthenticated || entitlementRefreshed.current) return
     entitlementRefreshed.current = true
     let cancelled = false
-    ;(async () => {
-      try {
-        const { apiClient, invalidateSession } = await import("@/lib/api")
-        const me = await apiClient.getMe()
-        if (cancelled) return
-        if (me) {
-          setCurrentUser(me as any)
-          return
-        }
-        // Stale localStorage user with dead tokens → force login
-        invalidateSession()
-      } catch {
-        if (!cancelled) {
-          const { invalidateSession } = await import("@/lib/api")
+      ; (async () => {
+        try {
+          const { apiClient, invalidateSession } = await import("@/lib/api")
+          const me = await apiClient.getMe()
+          if (cancelled) return
+          if (me) {
+            setCurrentUser(me as any)
+            return
+          }
+          // Stale localStorage user with dead tokens → force login
           invalidateSession()
+        } catch {
+          if (!cancelled) {
+            const { invalidateSession } = await import("@/lib/api")
+            invalidateSession()
+          }
         }
-      }
-    })()
+      })()
     return () => {
       cancelled = true
     }
@@ -137,10 +122,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return
     }
     let cancelled = false
-    ;(async () => {
-      const unpaid = await customerHasUnpaidInvoice()
-      if (!cancelled) setHasUnpaidInvoice(unpaid)
-    })()
+      ; (async () => {
+        const unpaid = await customerHasUnpaidInvoice()
+        if (!cancelled) setHasUnpaidInvoice(unpaid)
+      })()
     return () => {
       cancelled = true
     }
@@ -184,30 +169,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Unpaid invoice → Profile first (status), not another Buy package CTA as home.
   const navItems: Array<{ href: string; label: string; icon: any; module: AppModule | 'checkout' }> = customer
     ? [
-        ...(subscribed
-          ? [
-              { href: "/analytics", label: "Dashboard", icon: SquaresFourIcon, module: 'analytics' as const },
-              { href: "/projects", label: "Projects", icon: FolderOpenIcon, module: 'projects' as const },
-            ]
-          : hasUnpaidInvoice
-            ? []
-            : [{ href: "/checkout", label: "Buy package", icon: ShoppingCartIcon, module: 'checkout' as const }]),
-        { href: "/profile", label: "Profile", icon: UserCircleIcon, module: 'profile' },
-      ]
+      ...(subscribed
+        ? [
+          { href: "/analytics", label: "Dashboard", icon: SquaresFourIcon, module: 'analytics' as const },
+          { href: "/projects", label: "Projects", icon: FolderOpenIcon, module: 'projects' as const },
+        ]
+        : hasUnpaidInvoice
+          ? []
+          : [{ href: "/checkout", label: "Buy package", icon: ShoppingCartIcon, module: 'checkout' as const }]),
+      { href: "/profile", label: "Profile", icon: UserCircleIcon, module: 'profile' },
+    ]
     : (
-        [
-          { href: "/overall-analytics", label: "Overall Dashboard", icon: ChartBarIcon, module: 'overall-analytics' },
-          { href: "/analytics", label: "Dashboard", icon: SquaresFourIcon, module: 'analytics' },
-          { href: "/projects", label: "Projects", icon: FolderOpenIcon, module: 'projects' },
-          { href: "/section-maker", label: "Section Maker", icon: StackIcon, module: 'section-maker' },
-          { href: "/orders", label: "Orders", icon: ReceiptIcon, module: 'orders' },
-          { href: "/payments", label: "Payments", icon: CurrencyDollarIcon, module: 'payments' },
-          { href: "/users", label: "Users", icon: UsersIcon, module: 'users' },
-          { href: "/inquiries", label: "Inquiries", icon: EnvelopeSimpleIcon, module: 'inquiries' },
-          { href: "/settings", label: "Settings", icon: GearIcon, module: 'settings' },
-          { href: "/landing-cms", label: "Landing CMS", icon: TableIcon, module: 'landing-cms' },
-        ] as Array<{ href: string; label: string; icon: any; module: AppModule }>
-      ).filter((item) => canAccessModule(userRole, item.module, subStatus))
+      [
+        { href: "/overall-analytics", label: "Overall Dashboard", icon: ChartBarIcon, module: 'overall-analytics' },
+        { href: "/analytics", label: "Dashboard", icon: SquaresFourIcon, module: 'analytics' },
+        { href: "/projects", label: "Projects", icon: FolderOpenIcon, module: 'projects' },
+        { href: "/section-maker", label: "Section Maker", icon: StackIcon, module: 'section-maker' },
+        { href: "/orders", label: "Orders", icon: ReceiptIcon, module: 'orders' },
+        { href: "/payments", label: "Payments", icon: CurrencyDollarIcon, module: 'payments' },
+        { href: "/users", label: "Users", icon: UsersIcon, module: 'users' },
+        { href: "/inquiries", label: "Inquiries", icon: EnvelopeSimpleIcon, module: 'inquiries' },
+        { href: "/settings", label: "Settings", icon: GearIcon, module: 'settings' },
+        { href: "/landing-cms", label: "Landing CMS", icon: TableIcon, module: 'landing-cms' },
+      ] as Array<{ href: string; label: string; icon: any; module: AppModule }>
+    ).filter((item) => canAccessModule(userRole, item.module, subStatus))
 
   const handleLogout = () => {
     logout()

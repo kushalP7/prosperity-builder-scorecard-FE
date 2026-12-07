@@ -64,7 +64,7 @@ const ORGANIZATION_ID = `${SITE_URL}/#organization`
 const FOUNDER_ID = `${SITE_URL}/#kathleen-rose`
 
 const ORGANIZATION_ENTITY: Record<string, unknown> = {
-  "@type": "ProfessionalService",
+  "@type": "Organization",
   "@id": ORGANIZATION_ID,
   name: SITE_NAME,
   alternateName: "Rose Associates",
@@ -84,8 +84,10 @@ const ORGANIZATION_ENTITY: Record<string, unknown> = {
   },
   address: {
     "@type": "PostalAddress",
+    streetAddress: "P.O. Box 910",
     addressLocality: "Davidson",
     addressRegion: "NC",
+    postalCode: "28036",
     addressCountry: "US",
   },
   areaServed: "Southeastern United States",

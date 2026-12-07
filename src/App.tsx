@@ -98,6 +98,15 @@ function TrailingSlashRedirect({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+function LegacyFallbackRedirect() {
+  const { pathname, search, hash } = useLocation()
+  const cleanSlug = pathname.replace(/^\/+|\/+$/g, "")
+  if (cleanSlug.startsWith("rose-report-")) {
+    return <Navigate to={`/report/${encodeURIComponent(cleanSlug)}${search}${hash}`} replace />
+  }
+  return <Navigate to="/" replace />
+}
+
 export function App() {
   return (
     <>
@@ -230,8 +239,8 @@ export function App() {
             element={<SettingsPage />}
           />{" "}
           {/* Future: <SettingsPage /> */}
-          {/* Fallback to Home */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* Fallback to legacy /rose-report-* or Home */}
+          <Route path="*" element={<LegacyFallbackRedirect />} />
         </Routes>
         </React.Suspense>
       </AppShell>

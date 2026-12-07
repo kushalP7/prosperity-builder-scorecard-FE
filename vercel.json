@@ -2,6 +2,11 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/rose-report-:slug",
+      "destination": "/report/rose-report-:slug",
+      "statusCode": 301
+    },
+    {
       "source": "/videos",
       "missing": [{ "type": "query", "key": "id" }],
       "destination": "/report",
