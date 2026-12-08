@@ -451,11 +451,11 @@ export default function ProjectCalibrationPage() {
   return (
     <div className="space-y-6 pb-16">
       {/* Executive Header Banner */}
-      <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
+      <div className="bg-white p-4 sm:p-6 lg:p-7 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 lg:gap-6 relative overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#B5111B]" />
         
-        <div className="space-y-2 max-w-2xl">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+        <div className="space-y-2 max-w-2xl min-w-0">
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900">
             Scorecard Calibration & Final Release
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
@@ -464,10 +464,10 @@ export default function ProjectCalibrationPage() {
         </div>
 
         {/* Executive Rollup Card */}
-        <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/90 min-w-[260px] space-y-2.5">
-          <div className="flex items-center justify-between">
+        <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/90 w-full lg:w-auto lg:min-w-[260px] space-y-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-600">Overall Rollup</span>
-            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
               shownRollup?.performanceBand === 'Good' || shownRollup?.performanceBand === 'Excellent'
                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-300'
                 : 'bg-amber-50 text-amber-700 border border-amber-300'
@@ -476,7 +476,7 @@ export default function ProjectCalibrationPage() {
             </span>
           </div>
 
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-2">
             <span className="text-3xl sm:text-4xl font-black text-slate-900">{shownRollup?.overallScoreTenScale || '0.0'}</span>
             <span className="text-sm font-semibold text-slate-400">/ 10.0</span>
             <span className="text-xs font-bold text-[#B5111B] ml-auto bg-red-50 border border-red-200/70 px-2 py-0.5 rounded-md">
@@ -484,7 +484,7 @@ export default function ProjectCalibrationPage() {
             </span>
           </div>
 
-          <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1.5 border-t border-slate-200/80">
+          <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
             <span>Methodology:</span>
             <span className="font-semibold text-slate-800">
               {categoryScores.length === 0
@@ -502,14 +502,14 @@ export default function ProjectCalibrationPage() {
           This report is released. The calibration below is the saved snapshot and cannot be edited.
         </div>
       ) : (
-        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="outline"
               size="sm"
               onClick={handleRecalculate}
               disabled={recalculating || categoryScores.length === 0}
-              className="flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer disabled:opacity-50"
+              className="flex items-center justify-center gap-1.5 text-xs h-9 px-4 rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer disabled:opacity-50 w-full sm:w-auto"
             >
               <ArrowsClockwiseIcon weight="bold" className={`w-3.5 h-3.5 text-slate-500 ${recalculating ? 'animate-spin' : ''}`} />
               {recalculating ? 'Recalculating...' : 'Recalculate Rollup'}
@@ -519,19 +519,19 @@ export default function ProjectCalibrationPage() {
             </span>
           </div>
 
-          <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-col items-stretch sm:items-end gap-1">
             <Button
               size="sm"
               onClick={handlePublish}
               disabled={publishing || isPublished || categoryScores.length === 0 || !publishReady}
               title={publishBlockedReason}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50"
+              className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center justify-center gap-1.5 text-xs h-9 px-4 rounded-lg font-semibold shadow-xs cursor-pointer disabled:opacity-50 w-full sm:w-auto"
             >
               <ShieldCheckIcon weight="duotone" className="w-4 h-4" />
               {publishing ? 'Publishing...' : isPublished ? 'Scorecard Published' : 'Approve & Publish Scorecard'}
             </Button>
             {publishBlockedReason && !isPublished && (
-              <span className="text-[11px] text-slate-500 max-w-[280px] text-right leading-snug">
+              <span className="text-[11px] text-slate-500 sm:max-w-[280px] text-left sm:text-right leading-snug">
                 {publishBlockedReason}
               </span>
             )}
@@ -540,21 +540,21 @@ export default function ProjectCalibrationPage() {
       )}
 
       {isPublished && (
-        <div className={cn("grid grid-cols-1 gap-4", isSuperAdmin ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+        <div className={cn("grid grid-cols-1 gap-4", isSuperAdmin ? "md:grid-cols-2 xl:grid-cols-3" : "md:grid-cols-2")}>
           <Card className="border-sky-200/80 shadow-xs overflow-hidden bg-sky-50/40">
             <CardContent className="p-4 sm:p-5 flex flex-col gap-4 h-full">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-white border border-sky-200 flex items-center justify-center shrink-0">
                   <FilePdfIcon weight="duotone" className="w-5 h-5 text-sky-700" />
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-sm font-bold text-slate-900">Initial Scorecard Report</div>
                   <div className="text-xs text-slate-500 mt-0.5">
                     Auto-generated on publish.
                   </div>
                   {initialReportUrl ? (
                     <>
-                      <div className="text-xs text-slate-600 truncate mt-1.5 font-medium">{initialReportFileName}</div>
+                      <div className="text-xs text-slate-600 break-words whitespace-normal leading-snug mt-1.5 font-medium">{initialReportFileName}</div>
                       {initialReportGeneratedAt && (
                         <div className="text-[11px] text-slate-400 mt-0.5">
                           Generated{' '}
@@ -628,50 +628,59 @@ export default function ProjectCalibrationPage() {
             </Card>
           )}
 
-          <Card className="relative overflow-hidden border-0 text-white shadow-md shadow-red-900/25 bg-gradient-to-br from-[#E11D48] via-[#B5111B] to-[#8F0D15] ring-1 ring-[#5C090E]/30">
+          <Card className={cn(
+            "relative overflow-hidden border-0 text-white shadow-md shadow-red-900/25 bg-gradient-to-br from-[#E11D48] via-[#B5111B] to-[#8F0D15] ring-1 ring-[#5C090E]/30",
+            isSuperAdmin && "md:col-span-2 xl:col-span-1",
+          )}>
             <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(255,255,255,0.18),transparent_55%)]" />
             <CardContent className="relative p-4 sm:p-5 flex flex-col gap-4 h-full">
-              <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-1.5 z-10">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 shadow-sm">
-                  Final Report
-                </span>
-                {certifiedReportUrl && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-white text-[#B5111B] shadow-sm">
-                    <ShieldCheckIcon weight="duotone" className="w-3 h-3" />
-                    Uploaded
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-start gap-3.5 min-w-0 pr-24">
-                <div className="w-11 h-11 rounded-xl bg-white border border-white flex items-center justify-center shrink-0 shadow-sm">
-                  <FilePdfIcon weight="duotone" className="w-5 h-5 text-[#B5111B]" />
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white border border-white flex items-center justify-center shrink-0 shadow-sm">
+                    <FilePdfIcon weight="duotone" className="w-5 h-5 text-[#B5111B]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm sm:text-[15px] font-black text-white tracking-tight leading-snug">
+                      Prosperity Builder Scorecard®
+                    </div>
+                  </div>
                 </div>
-                <div className="min-w-0 pt-0.5">
-                  <div className="text-sm sm:text-[15px] font-black text-white tracking-tight">
-                    Prosperity Builder Scorecard®
-                  </div>
-                  <div className="text-xs text-white/85 mt-1 leading-relaxed">
-                    Upload within 15–30 days. Save stores it; Save &amp; Email sends it to the client.
-                  </div>
-                  {certifiedReportUrl ? (
-                    <>
-                      <div className="text-xs text-white truncate mt-2 font-semibold">{certifiedReportFileName}</div>
-                      {certifiedReportUploadedAt && (
-                        <div className="text-[11px] text-white/80 mt-0.5 font-medium">
-                          Uploaded{' '}
-                          {new Date(certifiedReportUploadedAt).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="text-xs text-white/75 mt-2 font-medium">Not uploaded yet.</div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-600 shadow-sm">
+                    Final Report
+                  </span>
+                  {certifiedReportUrl && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-white text-[#B5111B] shadow-sm">
+                      <ShieldCheckIcon weight="duotone" className="w-3 h-3" />
+                      Uploaded
+                    </span>
                   )}
                 </div>
+              </div>
+
+              <div className="space-y-1.5 min-w-0">
+                <div className="text-xs text-white/85 leading-relaxed">
+                  Upload within 15–30 days. Save stores it; Save &amp; Email sends it to the client.
+                </div>
+                {certifiedReportUrl ? (
+                  <>
+                    <div className="text-xs text-white font-semibold break-words whitespace-normal leading-snug pt-0.5">
+                      {certifiedReportFileName}
+                    </div>
+                    {certifiedReportUploadedAt && (
+                      <div className="text-[11px] text-white/80 font-medium">
+                        Uploaded{' '}
+                        {new Date(certifiedReportUploadedAt).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-xs text-white/75 pt-0.5 font-medium">Not uploaded yet.</div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 mt-auto pt-1 border-t border-white/15">
@@ -717,8 +726,8 @@ export default function ProjectCalibrationPage() {
       {/* Category Score Breakdown Grid */}
       <Card className="border-slate-200/90 shadow-xs overflow-hidden">
         <CardHeader className="border-b border-slate-100 pb-4 bg-slate-50/50">
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
               <CardTitle className="text-base font-bold text-slate-900">
                 {categoryScores.length === 12
                   ? '12 Quality of Life Categories - Normalized Scores & Calibration'
@@ -730,14 +739,88 @@ export default function ProjectCalibrationPage() {
                   : "Formula: (Client Metric Points / Max Possible Points) × 10. You can override points directly in the right column."}
               </p>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200 shrink-0 self-start sm:self-auto">
               {categoryScores.length} {categoryScores.length === 1 ? 'Category' : 'Categories'} Active
             </span>
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          {/* Mobile stacked cards (< md) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {categoryScores.length === 0 ? (
+              <div className="px-4 py-10 text-center text-slate-400 text-xs">
+                No sections assigned to this project yet. Return to Executive Scorecard (step 2) and assign a section first.
+              </div>
+            ) : (
+              categoryScores.map((cat: any) => {
+                const currentOverride = shownOverrides[cat.categoryKey] ?? cat.totalClientPoints
+                return (
+                  <div key={cat.categoryKey} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono font-bold text-slate-400">#{cat.rank}</div>
+                        <div className="text-sm font-semibold text-slate-900 leading-snug">{cat.categoryLabel}</div>
+                      </div>
+                      <span className="inline-flex items-center px-2.5 py-1 rounded font-black font-mono text-xs bg-slate-100 text-slate-900 border border-slate-200 shrink-0">
+                        {cat.scoreTenScale} / 10
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50/80 rounded-lg p-2.5 border border-slate-200/70">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Client</div>
+                        <div className="font-mono font-semibold text-slate-700 mt-0.5">{cat.totalClientPoints}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Max</div>
+                        <div className="font-mono text-slate-500 mt-0.5">{cat.totalMaxPoints}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Score</div>
+                        <div className="font-semibold text-slate-700 mt-0.5">{cat.scorePercentage}%</div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                        <span>Analyst Override:</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          max={cat.totalMaxPoints}
+                          value={currentOverride}
+                          readOnly={viewingReleased}
+                          disabled={viewingReleased}
+                          onChange={(e) =>
+                            setOverrides((prev) => ({
+                              ...prev,
+                              [cat.categoryKey]: Number(e.target.value),
+                            }))
+                          }
+                          className="w-20 text-xs p-1.5 text-right rounded-md border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#B5111B]/20 focus:border-[#B5111B] transition-colors disabled:bg-slate-50 disabled:text-slate-700"
+                        />
+                      </label>
+                      {isSuperAdmin && isPublished && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setChartsCategory(String(cat.categoryLabel || cat.categoryKey))}
+                          className="h-8 px-2.5 text-[11px] font-semibold border-slate-300 text-slate-700 hover:bg-slate-50"
+                        >
+                          <ChartPieIcon weight="bold" className="w-3.5 h-3.5 mr-1" />
+                          View charts
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {/* Desktop/Tablet table (md+) */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[680px]">
               <thead className="bg-slate-100/90 text-slate-700 border-b border-slate-200 font-bold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="px-4 py-3">Rank</th>
@@ -825,7 +908,7 @@ export default function ProjectCalibrationPage() {
       </Card>
 
       {/* Calibration Notes & Secondary Staging Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {/* Analyst Calibration Notes */}
         <Card className="border-slate-200/90 shadow-xs">
           <CardHeader className="border-b border-slate-100 pb-3">
@@ -865,12 +948,12 @@ export default function ProjectCalibrationPage() {
 
         {/* Secondary API Data Lake Staging Preview */}
         <Card className="border-slate-200/90 shadow-xs">
-          <CardHeader className="border-b border-slate-100 pb-3 flex flex-row items-center justify-between gap-2">
-            <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <DatabaseIcon weight="duotone" className="w-4 h-4 text-[#B5111B]" />
-              Secondary API Ingestion ({shownStaged.length} Indicators)
+          <CardHeader className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0">
+              <DatabaseIcon weight="duotone" className="w-4 h-4 text-[#B5111B] shrink-0" />
+              <span>Secondary API Ingestion ({shownStaged.length} Indicators)</span>
             </CardTitle>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {!viewingReleased && (
                 <Button
                   variant="outline"
@@ -899,15 +982,15 @@ export default function ProjectCalibrationPage() {
                 shownStaged.map((s: any) => (
                   <div
                     key={s.id || s.metricKey}
-                    className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs"
+                    className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs"
                   >
-                    <div>
-                      <div className="font-medium text-slate-900">{s.metricLabel}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 break-words">{s.metricLabel}</div>
+                      <div className="text-[11px] text-slate-400 font-mono break-words">
                         Source: {s.source} • {s.categoryKey}
                       </div>
                     </div>
-                    <div className="text-right shrink-0 font-mono">
+                    <div className="text-left sm:text-right shrink-0 font-mono">
                       <span className="font-bold text-slate-900">{s.extractedValue}</span>
                       {s.unit && <span className="text-slate-400 ml-1">{s.unit}</span>}
                     </div>
@@ -932,7 +1015,7 @@ export default function ProjectCalibrationPage() {
             <strong>final report</strong> to send it to the client.
           </p>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <Button
               variant="outline"
               size="sm"
@@ -986,7 +1069,7 @@ export default function ProjectCalibrationPage() {
               <div className="flex items-center gap-2.5 min-w-0">
                 <FilePdfIcon weight="duotone" className="w-5 h-5 text-emerald-700 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900 truncate">{replaceReport.reportFileName}</div>
+                  <div className="text-sm font-semibold text-slate-900 break-words whitespace-normal">{replaceReport.reportFileName}</div>
                   <div className="text-[11px] text-emerald-700 font-medium">Ready to save</div>
                 </div>
               </div>
@@ -1013,7 +1096,7 @@ export default function ProjectCalibrationPage() {
             </button>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <Button
               variant="outline"
               size="sm"

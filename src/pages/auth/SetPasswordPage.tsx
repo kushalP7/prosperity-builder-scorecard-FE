@@ -56,9 +56,6 @@ export default function SetPasswordPage() {
         toast.error(res.message || "Failed to set password")
         return
       }
-      if (typeof window !== "undefined") {
-        localStorage.setItem("rose_auth_user", JSON.stringify(res.user))
-      }
       setCurrentUser(res.user as any)
       toast.success(res.message || (isReset ? "Password updated." : "Password set. Welcome!"))
       const home = await resolvePostLoginPath(

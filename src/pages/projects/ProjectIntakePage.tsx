@@ -382,11 +382,11 @@ export default function ProjectIntakePage() {
   return (
     <div className="space-y-6 pb-16">
       {/* Executive Header Banner */}
-      <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden">
+      <div className="bg-white p-4 sm:p-6 lg:p-7 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 lg:gap-6 relative overflow-hidden">
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#B5111B]" />
 
-        <div className="space-y-2 max-w-2xl">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+        <div className="space-y-2 max-w-2xl min-w-0">
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 break-words">
             {project?.name || "Scorecard Intake Questionnaire"}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
@@ -396,10 +396,10 @@ export default function ProjectIntakePage() {
           </p>
         </div>
 
-        <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/90 min-w-[260px] space-y-2.5">
-          <div className="flex justify-between items-center text-xs text-slate-700">
+        <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/90 w-full lg:w-auto lg:min-w-[260px] space-y-2.5 shrink-0">
+          <div className="flex flex-wrap justify-between items-center gap-2 text-xs text-slate-700">
             <span className="font-semibold text-slate-600">Completion</span>
-            <span className="font-bold text-[#B5111B]">
+            <span className="font-bold text-[#B5111B] whitespace-nowrap">
               {answeredCount} of {totalQuestions} answered ({progressPct}%)
             </span>
           </div>
@@ -458,11 +458,11 @@ export default function ProjectIntakePage() {
       )}
 
       {/* Action Bar */}
-      <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs text-slate-600">
+      <div className="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-2 text-xs text-slate-600 min-w-0">
           <InfoIcon
             weight="duotone"
-            className="w-4 h-4 text-[#B5111B] shrink-0"
+            className="w-4 h-4 text-[#B5111B] shrink-0 mt-0.5 sm:mt-0"
           />
           <span>
             {readOnly
@@ -473,7 +473,7 @@ export default function ProjectIntakePage() {
           </span>
         </div>
         {!readOnly && (
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto sm:justify-end">
           {/* Hidden for now — local benchmark autofill
           <Button
             variant="outline"
@@ -521,9 +521,61 @@ export default function ProjectIntakePage() {
       </div>
 
       {/* 12 Categories Tabs & Forms */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-        {/* Category Navigation Sidebar */}
-        <div className="lg:col-span-1 bg-white rounded-xl border border-slate-200/90 p-2 shadow-xs space-y-1 sticky top-6">
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-5 xl:gap-6 items-start">
+        {/* Wrapped Capsule Category Tabs (Mobile / Tablet / Split-screen < xl) */}
+        <div className="xl:hidden bg-slate-200/90 p-2 rounded-2xl border border-slate-300/80 shadow-inner flex flex-wrap items-center gap-1.5 max-w-full min-w-0">
+          {categories.map((cat: any) => {
+            const catAnswered = (cat.questions || []).filter(
+              (q: any) =>
+                answers[q.key] !== undefined &&
+                answers[q.key] !== "" &&
+                answers[q.key] !== null,
+            ).length;
+            const totalCatQuestions = cat.questions?.length || 0;
+            const isCatComplete = catAnswered === totalCatQuestions && totalCatQuestions > 0;
+            const isActive = activeCategory === cat.categoryKey;
+
+            return (
+              <button
+                key={cat.categoryKey}
+                type="button"
+                onClick={() => setActiveCategory(cat.categoryKey)}
+                className={`px-3.5 py-2 text-xs md:text-sm font-semibold transition-all duration-200 rounded-xl cursor-pointer select-none flex items-center gap-2 ${
+                  isActive
+                    ? "bg-[#B5111B] text-white shadow-md shadow-red-900/30 font-bold border border-[#B5111B]"
+                    : "bg-slate-100 text-slate-800 hover:bg-white hover:text-slate-950 border border-slate-300/90 shadow-xs hover:shadow-sm active:scale-95"
+                }`}
+              >
+                <span className="text-left">{cat.categoryLabel}</span>
+                {isCatComplete ? (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full transition-colors shrink-0 ${
+                      isActive
+                        ? "bg-white/25 text-white"
+                        : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                    }`}
+                  >
+                    <CheckCircleIcon weight="duotone" className="w-3.5 h-3.5" />
+                    <span>{catAnswered}</span>
+                  </span>
+                ) : (
+                  <span
+                    className={`px-2 py-0.5 text-[11px] font-bold rounded-full transition-colors shrink-0 ${
+                      isActive
+                        ? "bg-white/25 text-white"
+                        : "bg-slate-200 text-slate-800 border border-slate-300/80"
+                    }`}
+                  >
+                    {catAnswered}/{totalCatQuestions}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Category Navigation Sidebar (Desktop xl+) */}
+        <div className="hidden xl:block xl:col-span-1 bg-white rounded-xl border border-slate-200/90 p-2 shadow-xs space-y-1 sticky top-6">
           <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider px-3 py-2">
             12 QOL Categories
           </h3>
@@ -575,7 +627,7 @@ export default function ProjectIntakePage() {
         </div>
 
         {/* Category Questions Panel */}
-        <div className="lg:col-span-3 space-y-6">
+        <div className="xl:col-span-3 space-y-6 min-w-0">
           {categories
             .filter((cat: any) => cat.categoryKey === activeCategory)
             .map((cat: any) => (
@@ -593,22 +645,22 @@ export default function ProjectIntakePage() {
                     </p>
                   </div>
                 </CardHeader>
-                <CardContent className="p-6 space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <CardContent className="p-4 sm:p-6 space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                     {cat.questions.map((q: any) => {
                       const val = answers[q.key] ?? "";
 
                       return (
                         <div
                           key={q.key}
-                          className={`space-y-1.5 ${q.type === "textarea" ? "md:col-span-2" : ""}`}
+                          className={`space-y-1.5 min-w-0 ${q.type === "textarea" ? "md:col-span-2" : ""}`}
                         >
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-slate-800">
+                          <div className="flex items-start justify-between gap-2">
+                            <label className="text-xs font-semibold text-slate-800 leading-snug">
                               {q.label}
                             </label>
                             {q.unit && (
-                              <span className="text-[11px] text-slate-400 font-mono">
+                              <span className="text-[11px] text-slate-400 font-mono shrink-0">
                                 ({q.unit})
                               </span>
                             )}

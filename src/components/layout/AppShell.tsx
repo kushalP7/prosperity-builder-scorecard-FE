@@ -36,13 +36,12 @@ import {
 } from "@/lib/permissions"
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, currentUser, logout, setCurrentUser } = useAppStore()
+  const { isAuthenticated, currentUser, logout, authReady } = useAppStore()
   const router = useRouter()
   const rawPathname = usePathname()
   const pathname = rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname
   const [mounted, setMounted] = React.useState(false)
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
-  const entitlementRefreshed = React.useRef(false)
 
   const PROTECTED_ROUTE_PREFIXES = [
     "/profile",
@@ -65,43 +64,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     setMounted(true)
+    void useAppStore.getState().bootstrapAuth()
   }, [])
 
-  // Re-fetch /auth/me once per session so mark-paid / entitlement changes
-  // are not stuck behind a stale localStorage user (subscriptionStatus).
   React.useEffect(() => {
-    if (!mounted || !isAuthenticated || entitlementRefreshed.current) return
-    entitlementRefreshed.current = true
-    let cancelled = false
-      ; (async () => {
-        try {
-          const { apiClient, invalidateSession } = await import("@/lib/api")
-          const me = await apiClient.getMe()
-          if (cancelled) return
-          if (me) {
-            setCurrentUser(me as any)
-            return
-          }
-          // Stale localStorage user with dead tokens → force login
-          invalidateSession()
-        } catch {
-          if (!cancelled) {
-            const { invalidateSession } = await import("@/lib/api")
-            invalidateSession()
-          }
-        }
-      })()
-    return () => {
-      cancelled = true
-    }
-  }, [mounted, isAuthenticated, setCurrentUser])
-
-  React.useEffect(() => {
-    if (mounted && !isAuthenticated && !isPublicPage) {
-      const redirect = encodeURIComponent(pathname || "/projects")
-      router.push(`/login?redirect=${redirect}`)
-    }
-  }, [mounted, isAuthenticated, isPublicPage, pathname, router])
+    if (!mounted || !authReady || isAuthenticated || isPublicPage) return
+    const redirect = encodeURIComponent(pathname || "/projects")
+    router.push(`/login?redirect=${redirect}`)
+  }, [mounted, authReady, isAuthenticated, isPublicPage, pathname, router])
 
   // Automatically close mobile sidebar on route change
   React.useEffect(() => {
@@ -117,7 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [hasUnpaidInvoice, setHasUnpaidInvoice] = React.useState(false)
 
   React.useEffect(() => {
-    if (!mounted || !isAuthenticated || !customer || subscribed) {
+    if (!mounted || !authReady || !isAuthenticated || !customer || subscribed) {
       setHasUnpaidInvoice(false)
       return
     }
@@ -129,33 +99,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [mounted, isAuthenticated, customer, subscribed, currentUser?.id])
+  }, [mounted, authReady, isAuthenticated, customer, subscribed, currentUser?.id])
 
   const customerHome = getCustomerHomePath(subStatus, hasUnpaidInvoice)
 
   // Customers on admin/restricted routes → profile (subscribed/unpaid) or checkout
   React.useEffect(() => {
-    if (!mounted || !isAuthenticated || isPublicPage) return
+    if (!mounted || !authReady || !isAuthenticated || isPublicPage) return
     if (customer && !isRouteAllowed) {
       router.replace(customerHome)
     }
-  }, [mounted, isAuthenticated, isPublicPage, customer, isRouteAllowed, customerHome, router])
+  }, [mounted, authReady, isAuthenticated, isPublicPage, customer, isRouteAllowed, customerHome, router])
 
   // Staff who hit /profile (or other customer-only routes) → projects
   React.useEffect(() => {
-    if (!mounted || !isAuthenticated || isPublicPage) return
+    if (!mounted || !authReady || !isAuthenticated || isPublicPage) return
     if (staff && !isRouteAllowed) {
       router.replace("/projects")
     }
-  }, [mounted, isAuthenticated, isPublicPage, staff, isRouteAllowed, router])
+  }, [mounted, authReady, isAuthenticated, isPublicPage, staff, isRouteAllowed, router])
 
   // If on public pages (/ or /login), render children standalone without admin sidebar/header
   if (isPublicPage) {
     return <>{children}</>
   }
 
-  // Prevent flash of protected content before mounting auth check
-  if (!mounted || (!isAuthenticated && !isPublicPage)) {
+  // Wait for JWT → /auth/me before showing protected portal (loading only)
+  if (!mounted || !authReady || !isAuthenticated) {
     return <RoseLoader fullScreen />
   }
 

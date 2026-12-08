@@ -1,7 +1,18 @@
 import { create } from 'zustand';
 import { Project, AppSettings, TemplateSection, TemplateCategory, TemplateGroup, TemplateColumn, DataRecord, AnalyticsWidget } from '../lib/types';
-import { apiClient, invalidateSession, onSessionExpired } from '../lib/api';
+import { apiClient, authStorage, invalidateSession, onSessionExpired } from '../lib/api';
 import { toast } from '../components/ui/toast';
+
+const AUTH_USER_KEY = 'rose_auth_user';
+
+function clearPersistedAuthUser() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(AUTH_USER_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 export interface User {
   id?: string;
@@ -38,9 +49,12 @@ interface AppState {
   isSyncing: boolean;
 
   // Auth State & Actions
+  /** True after token check + optional /auth/me completes (user lives in memory only). */
+  authReady: boolean;
   isAuthenticated: boolean;
   currentUser: User | null;
   setCurrentUser: (user: User | null) => void;
+  bootstrapAuth: () => Promise<void>;
   login: (email: string, password: string) => Promise<boolean>;
   register: (data: { name: string; email: string; password: string; department?: string }) => Promise<boolean>;
   logout: () => void;
@@ -114,22 +128,11 @@ const defaultSettings: AppSettings = {
 };
 
 let initializePromise: Promise<void> | null = null;
+let bootstrapAuthPromise: Promise<void> | null = null;
 
 export const useAppStore = create<AppState>((set, get) => {
-  // Read stored auth session if available on client
-  let initialAuth = false;
-  let initialUser: User | null = null;
-  if (typeof window !== 'undefined') {
-    const savedUser = localStorage.getItem('rose_auth_user');
-    if (savedUser) {
-      try {
-        initialUser = JSON.parse(savedUser);
-        initialAuth = true;
-      } catch {
-        localStorage.removeItem('rose_auth_user');
-      }
-    }
-  }
+  // Migrate away from persisted user profiles (tokens stay in localStorage).
+  clearPersistedAuthUser();
 
   return {
     templates: [],
@@ -148,25 +151,55 @@ export const useAppStore = create<AppState>((set, get) => {
     settingsLoaded: false,
     isSyncing: false,
 
-    // Auth State & Actions
-    isAuthenticated: initialAuth,
-    currentUser: initialUser,
+    // Auth State & Actions — user is memory-only; restore via JWT + /auth/me
+    authReady: false,
+    isAuthenticated: false,
+    currentUser: null,
 
     setCurrentUser: (user) => {
-      if (typeof window !== 'undefined') {
-        if (user) localStorage.setItem('rose_auth_user', JSON.stringify(user));
-        else localStorage.removeItem('rose_auth_user');
-      }
+      clearPersistedAuthUser();
       set({ currentUser: user, isAuthenticated: !!user });
+    },
+
+    bootstrapAuth: async () => {
+      if (bootstrapAuthPromise) return bootstrapAuthPromise;
+
+      bootstrapAuthPromise = (async () => {
+        clearPersistedAuthUser();
+        const hasToken = Boolean(authStorage.getAccessToken() || authStorage.getRefreshToken());
+        if (!hasToken) {
+          set({ isAuthenticated: false, currentUser: null, authReady: true });
+          return;
+        }
+
+        try {
+          const userProfile = await apiClient.getMe();
+          if (userProfile) {
+            set({
+              currentUser: userProfile as User,
+              isAuthenticated: true,
+              authReady: true,
+            });
+            return;
+          }
+          invalidateSession();
+          set({ isAuthenticated: false, currentUser: null, authReady: true });
+        } catch {
+          invalidateSession();
+          set({ isAuthenticated: false, currentUser: null, authReady: true });
+        }
+      })().finally(() => {
+        bootstrapAuthPromise = null;
+      });
+
+      return bootstrapAuthPromise;
     },
 
     login: async (email: string, password: string) => {
       const res = await apiClient.login(email, password);
       if (res.success && res.user) {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('rose_auth_user', JSON.stringify(res.user));
-        }
-        set({ isAuthenticated: true, currentUser: res.user as User });
+        clearPersistedAuthUser();
+        set({ isAuthenticated: true, currentUser: res.user as User, authReady: true });
         toast.success(`Welcome back, ${res.user.name}!`);
         return true;
       } else {
@@ -178,10 +211,8 @@ export const useAppStore = create<AppState>((set, get) => {
     register: async (data: { name: string; email: string; password: string; department?: string }) => {
       const res = await apiClient.register(data);
       if (res.success && res.user) {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('rose_auth_user', JSON.stringify(res.user));
-        }
-        set({ isAuthenticated: true, currentUser: res.user as User });
+        clearPersistedAuthUser();
+        set({ isAuthenticated: true, currentUser: res.user as User, authReady: true });
         toast.success(res.message || 'Registration successful! Welcome to Rose Associates.');
         return true;
       } else {
@@ -192,7 +223,15 @@ export const useAppStore = create<AppState>((set, get) => {
 
     logout: async () => {
       await apiClient.logout();
-      set({ isAuthenticated: false, currentUser: null, projects: [], projectsLoaded: false, activeProject: null });
+      clearPersistedAuthUser();
+      set({
+        isAuthenticated: false,
+        currentUser: null,
+        authReady: true,
+        projects: [],
+        projectsLoaded: false,
+        activeProject: null,
+      });
       toast.info('Logged out successfully.');
     },
 
@@ -301,17 +340,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       initializePromise = (async () => {
         try {
-          const userProfile = await apiClient.getMe();
-          if (userProfile) {
-            set({ currentUser: userProfile as User, isAuthenticated: true });
-            if (typeof window !== 'undefined') {
-              localStorage.setItem('rose_auth_user', JSON.stringify(userProfile));
-            }
-          } else if (get().isAuthenticated) {
-            invalidateSession();
-          }
-        } catch {
-          if (get().isAuthenticated) invalidateSession();
+          await get().bootstrapAuth();
         } finally {
           initializePromise = null;
         }
@@ -829,9 +858,11 @@ export const useAppStore = create<AppState>((set, get) => {
 
 // Keep Zustand in sync when access+refresh tokens are no longer usable
 onSessionExpired(() => {
+  clearPersistedAuthUser();
   useAppStore.setState({
     isAuthenticated: false,
     currentUser: null,
+    authReady: true,
     projects: [],
     projectsLoaded: false,
     activeProject: null,

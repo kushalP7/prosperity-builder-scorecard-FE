@@ -1,26 +1,17 @@
 /**
  * Resilient GET for the public landing-page APIs.
  *
- * Why: when the server rate-limits (429), is overloaded (5xx) or unreachable, the
- * raw `fetch` callers returned `[]` and the page rendered blank sections.
- *
- * What it does:
- *  1. Merges identical concurrent GETs into one network request (components that
- *     mount together no longer multiply requests against the rate limit).
+ *  1. Merges identical concurrent GETs into one network request.
  *  2. On 429, waits for `Retry-After` (capped) and retries ONCE.
- *  3. If the request still fails (429 / 5xx / network), serves the last good
- *     response for that URL from localStorage, so visitors keep seeing content.
- *  4. Never caches fresh data: a successful request always reflects the server,
- *     so CMS edits show up immediately.
+ *  3. Always returns the live network response (no localStorage cache).
  *
  * Returns a standard `Response`, so call sites keep their existing parsing code.
  * Per-caller AbortSignals are honored without cancelling the shared request.
  */
 
-const STALE_PREFIX = "rose:landing:v1:"
-const MAX_STALE_CHARS = 400_000
 const DEFAULT_RETRY_MS = 1_500
 const MAX_RETRY_MS = 3_000
+const LEGACY_STALE_PREFIX = "rose:landing:v1:"
 
 interface Settled {
   status: number
@@ -30,25 +21,25 @@ interface Settled {
 
 const inflight = new Map<string, Promise<Settled>>()
 
+/** One-time cleanup of older landing stale-cache keys. */
+function clearLegacyLandingCache() {
+  if (typeof window === "undefined") return
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key?.startsWith(LEGACY_STALE_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) localStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
+}
+
+clearLegacyLandingCache()
+
 function abortError(): DOMException {
   return new DOMException("Aborted", "AbortError")
-}
-
-function readStale(key: string): string | null {
-  try {
-    return window.localStorage.getItem(STALE_PREFIX + key)
-  } catch {
-    return null
-  }
-}
-
-function writeStale(key: string, body: string): void {
-  if (body.length > MAX_STALE_CHARS) return
-  try {
-    window.localStorage.setItem(STALE_PREFIX + key, body)
-  } catch {
-    // Storage full / disabled: staleness fallback is best-effort.
-  }
 }
 
 function retryDelayMs(res: Response): number {
@@ -67,8 +58,6 @@ async function request(url: string): Promise<Settled> {
     try {
       res = await fetch(url, { cache: "no-store" })
     } catch (err) {
-      const stale = readStale(url)
-      if (stale !== null) return { status: 200, body: stale, contentType: "application/json" }
       throw err
     }
 
@@ -76,12 +65,10 @@ async function request(url: string): Promise<Settled> {
     const contentType = res.headers.get("Content-Type") || "application/json"
 
     if (res.ok) {
-      writeStale(url, body)
       return { status: res.status, body, contentType }
     }
 
     lastFailure = { status: res.status, body, contentType }
-    // Only 429 is worth a quick retry; other 4xx are the caller's problem, 5xx falls back below.
     if (res.status === 429 && attempt === 0) {
       await sleep(retryDelayMs(res))
       continue
@@ -89,12 +76,7 @@ async function request(url: string): Promise<Settled> {
     break
   }
 
-  const failure = lastFailure as Settled
-  if (failure.status === 429 || failure.status >= 500) {
-    const stale = readStale(url)
-    if (stale !== null) return { status: 200, body: stale, contentType: "application/json" }
-  }
-  return failure
+  return lastFailure as Settled
 }
 
 export async function landingFetch(url: string, init: { signal?: AbortSignal } = {}): Promise<Response> {

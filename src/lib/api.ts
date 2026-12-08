@@ -76,7 +76,7 @@ export const authStorage = {
     if (typeof window !== 'undefined') {
       localStorage.removeItem(ACCESS_TOKEN_KEY);
       localStorage.removeItem(REFRESH_TOKEN_KEY);
-      localStorage.removeItem('rose_auth_user');
+      localStorage.removeItem('rose_auth_user'); // legacy; user profile is memory-only now
     }
   },
 };
@@ -105,9 +105,6 @@ async function attemptTokenRefresh(): Promise<string | null> {
       const json = await res.json();
       if (json.data?.accessToken) {
         authStorage.setTokens(json.data.accessToken, json.data.refreshToken);
-        if (json.data.user && typeof window !== 'undefined') {
-          localStorage.setItem('rose_auth_user', JSON.stringify(json.data.user));
-        }
         return json.data.accessToken;
       }
       return null;

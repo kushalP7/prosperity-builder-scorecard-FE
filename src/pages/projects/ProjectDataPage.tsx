@@ -885,8 +885,8 @@ export default function ProjectDataPage() {
               </div>
 
               {/* Action Controls Row - Below Tab Line & Just Above Table */}
-              <div className="flex items-center justify-between gap-2 pt-0.5 pb-0.5">
-                <div className="text-xs font-semibold text-slate-500 flex items-center gap-2 pl-0.5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-0.5 pb-0.5">
+                <div className="text-xs font-semibold text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1 pl-0.5 min-w-0">
                   <span className="font-bold text-slate-800">{activeSection?.label || (activeSection as any)?.name || 'Categories'}</span>
                   <span className="text-slate-300">&bull;</span>
                   <span>{activeCategories.length} {activeCategories.length === 1 ? 'Category' : 'Categories'}</span>
@@ -896,7 +896,7 @@ export default function ProjectDataPage() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!isCustomer && !viewingReleased && (
                     <Button
                       variant="outline"
@@ -941,7 +941,7 @@ export default function ProjectDataPage() {
                   /* SECTION SUMMARY VIEW (Card with internal scroll) */
                   <div className="bg-background rounded-xl border border-slate-300/90 shadow-sm flex flex-col flex-1 h-full min-h-0 overflow-hidden">
                     <div className="overflow-auto flex-1 custom-scrollbar">
-                      <table className="w-full text-left text-sm border-collapse">
+                      <table className="w-full text-left text-sm border-collapse min-w-[640px]">
                         <thead className="bg-[#E9ECEF] border-b-2 border-border sticky top-0 z-20 shadow-xs">
                         <tr>
                           <th className="px-4 py-3 font-bold text-foreground border-r border-border w-[38%]">

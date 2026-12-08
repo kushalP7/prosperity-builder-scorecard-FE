@@ -62,6 +62,7 @@ export default function CheckoutPage() {
   const navigate = useNavigate()
   const currentUser = useAppStore((s) => s.currentUser)
   const isAuthenticated = useAppStore((s) => s.isAuthenticated)
+  const authReady = useAppStore((s) => s.authReady)
   const setCurrentUser = useAppStore((s) => s.setCurrentUser)
 
   const [packages, setPackages] = React.useState<PackageRow[]>([])
@@ -102,11 +103,12 @@ export default function CheckoutPage() {
   )
 
   React.useEffect(() => {
+    if (!authReady) return
     if (isAuthenticated && currentUser) return
     const qs = searchParams.toString()
     const target = `/checkout${qs ? `?${qs}` : ""}`
     navigate(`/login?redirect=${encodeURIComponent(target)}`, { replace: true })
-  }, [isAuthenticated, currentUser, navigate, searchParams])
+  }, [authReady, isAuthenticated, currentUser, navigate, searchParams])
 
   // Staff/admin must never use customer checkout
   React.useEffect(() => {
@@ -330,11 +332,11 @@ export default function CheckoutPage() {
     toast.success(result.message || "Your order request was sent successfully.")
   }
 
-  if (!isAuthenticated || !currentUser) {
+  if (!authReady || !isAuthenticated || !currentUser) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 font-semibold">
         <SpinnerGapIcon className="w-5 h-5 animate-spin mr-2" />
-        Redirecting to sign in…
+        {!authReady ? "Checking session…" : "Redirecting to sign in…"}
       </div>
     )
   }
